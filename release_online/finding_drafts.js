@@ -69,7 +69,8 @@ function persist(st){
   if(st.deleted)return;
   st.revision=await update(value,st.revision);
   st.saved=true;st.failed=false;
-  if(st.writeSerial===writeSerial){dirty.delete(st);status(st,st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':'Черновик сохранён на этом устройстве')}
+  st.completedWriteSerial=writeSerial;
+  if(st.writeSerial===writeSerial){if(!st.photoWork)dirty.delete(st);status(st,st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':'Черновик сохранён на этом устройстве')}
  });
  st.tail=task.catch(()=>{});
  return task.catch(e=>{st.failed=true;dirty.add(st);status(st,'Ошибка сохранения черновика. Не закрывайте страницу: '+e.message,true);throw e});
@@ -97,7 +98,7 @@ function paint(st){
  form.querySelectorAll('input,select,textarea').forEach(e=>e.disabled=!!st.doc.request||st.busy);
  let note=form.querySelector('[data-fd-status]');
  if(!note){note=document.createElement('p');note.dataset.fdStatus='';note.className='tiny muted';note.setAttribute('role','status');note.setAttribute('aria-live','polite');form.prepend(note)}
- note.textContent=st.feedback?st.feedback:st.failed?'Ошибка сохранения черновика. Не закрывайте страницу.':st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':dirty.has(st)?'Сохраняем черновик…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':st.failed?'Ошибка сохранения черновика. Не закрывайте страницу.':st.saved?'Черновик сохранён на этом устройстве':'Черновик сохраняется только на этом устройстве';
+ note.textContent=st.feedback?st.feedback:st.failed?'Ошибка сохранения черновика. Не закрывайте страницу.':st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':dirty.has(st)?'Сохраняем черновик…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':st.saved?'Черновик сохранён на этом устройстве':'Черновик сохраняется только на этом устройстве';
  for(const url of st.urls)URL.revokeObjectURL(url);st.urls=[];
  for(const kind of ['photo','evidence']){
   const input=form.querySelector('[data-finding-upload="'+kind+'"]');if(!input)continue;
@@ -212,6 +213,7 @@ async function submit(st){
   }
   if(!owns(st))throw Error('Учётная запись изменилась. Черновик сохранён.');
   const result=await api('changes',{method:'POST',headers:{'X-KSU-Expected-User':st.doc.owner},body:JSON.stringify(st.doc.request)});
+  if(!Array.isArray(result?.findings)||!result.findings.some(f=>f.id===st.doc.id))throw Error('Сервер не подтвердил создание нарушения. Черновик сохранён.');
   // Only an acknowledged successful mutation authorizes local deletion.
   try{await st.tail;await update(st.doc,st.revision,true);st.deleted=true;dirty.delete(st)}
   catch(e){status(st,'Нарушение сохранено на сервере. Ошибка очистки черновика: '+e.message,true);throw Error('Нарушение уже сохранено. Локальная копия остаётся; повтор безопасен.')}
@@ -232,12 +234,12 @@ document.addEventListener('change',e=>{
  if(!kind){if(!st.doc.request&&!st.busy){st.touched=true;changed(st).catch(()=>{})}return}
  // Capture phase prevents the legacy eager server upload ONLY for new drafts.
  e.stopImmediatePropagation();const file=e.target.files[0];if(!file||st.busy||st.doc.request)return;
- st.touched=true;capture(st);st.photoWork++;status(st,'Подготавливаем и сохраняем фото…');
+ st.touched=true;capture(st);st.photoWork++;dirty.add(st);status(st,'Подготавливаем и сохраняем фото…');
  const generation=st.photoGeneration||(st.photoGeneration={});const token=(generation[kind]||0)+1;generation[kind]=token;
  safeImage(file).then(async blob=>{
   if(st.deleted||generation[kind]!==token)return;
   st.feedback=null;st.doc.photos[kind]=blob;delete st.doc.uploaded[kind];await changed(st);
- }).catch(err=>{st.feedback='Ошибка сохранения фото: '+err.message;st.failed=true;dirty.add(st);status(st,st.feedback,true)}).finally(()=>{st.photoWork--;if(owns(st))paint(st)});
+ }).catch(err=>{st.feedback='Ошибка сохранения фото: '+err.message;st.failed=true;dirty.add(st);status(st,st.feedback,true)}).finally(()=>{st.photoWork--;if(!st.photoWork&&!st.failed&&st.completedWriteSerial===st.writeSerial)dirty.delete(st);if(owns(st))paint(st)});
 },true);
 document.addEventListener('click',async e=>{
  const button=e.target.closest('button');if(!button)return;

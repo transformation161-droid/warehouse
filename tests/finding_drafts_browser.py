@@ -95,6 +95,13 @@ def run(output):
                 ctx.set_offline(False);page.reload();expect(page.locator('.workspace')).to_be_visible();resume(values['title'])
                 expect(page.locator('[name=description]')).to_have_value('ДЕМО · Изменено без сети')
                 checks['offline_edit_and_failed_submission_retained']=True;print('PASS: offline_edit_and_failed_submission_retained',flush=True)
+                # A malformed 200 response is not a creation acknowledgement.
+                ctx.route('**/api/changes',lambda r:r.fulfill(status=200,content_type='application/json',body='{}'))
+                page.locator('[data-action=save-finding]').click()
+                expect(page.locator('[data-fd-status]')).to_contain_text('Сервер не подтвердил')
+                assert counts()[0]==0 and docs()
+                ctx.unroute('**/api/changes')
+                checks['malformed_success_cannot_clear_draft']=True;print('PASS: malformed_success_cannot_clear_draft',flush=True)
                 # A definite server error retains the draft and stable request.
                 ctx.route('**/api/changes',lambda r:r.fulfill(status=500,content_type='application/json',body='{"detail":"ДЕМО · Временная ошибка"}'))
                 page.locator('[data-action=save-finding]').click()
@@ -160,7 +167,7 @@ def run(output):
                 page.locator('[name=title]').fill('ДЕМО · Не сохранено из-за квоты')
                 expect(page.locator('[data-fd-status]')).to_contain_text('Ошибка сохранения')
                 assert any(d['title']=='ДЕМО · Второй черновик' for d in docs())
-                page.evaluate('IDBObjectStore.prototype.put=fdOriginalPut')
+                page.evaluate('() => { IDBObjectStore.prototype.put=window.fdOriginalPut; }')
                 page.locator('[name=title]').fill('ДЕМО · Второй черновик');saved()
                 checks['quota_error_visible_and_previous_copy_intact']=True;print('PASS: quota_error_visible_and_previous_copy_intact',flush=True)
                 # Same-account tabs: stale writes cannot replace a newer draft.
