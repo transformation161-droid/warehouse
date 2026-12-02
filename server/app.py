@@ -686,7 +686,7 @@ def create_app(path=None, origin=None, secure=None):
                 return Response(html,media_type='text/html')
             return FileResponse(ROOT/'release_online'/filename if release_policy and (ROOT/'release_online'/filename).is_file() else ROOT/filename)
         return asset
-    for route,filename in [('/checklists.js','release_online/checklists.js'),('/viewer.js','release_online/viewer.js'),('/assets/instrakt-logo.svg','assets/instrakt-logo.svg'),('/','index.html'),('/index.html','index.html'),('/app.js','app.js'),('/sync.js','sync.js'),('/decisions.js','decisions.js'),('/calendar.js','calendar.js'),('/writeoff_analytics.js','writeoff_analytics.js'),('/writeoff_charts.js','writeoff_charts.js'),('/writeoff_statement.js','writeoff_statement.js'),('/writeoff_charts.css','writeoff_charts.css'),('/inventory-count.js','inventory-count.js'),('/styles.css','styles.css')]:
+    for route,filename in [('/finding_drafts.js','release_online/finding_drafts.js'),('/checklists.js','release_online/checklists.js'),('/viewer.js','release_online/viewer.js'),('/assets/instrakt-logo.svg','assets/instrakt-logo.svg'),('/','index.html'),('/index.html','index.html'),('/app.js','app.js'),('/sync.js','sync.js'),('/decisions.js','decisions.js'),('/calendar.js','calendar.js'),('/writeoff_analytics.js','writeoff_analytics.js'),('/writeoff_charts.js','writeoff_charts.js'),('/writeoff_statement.js','writeoff_statement.js'),('/writeoff_charts.css','writeoff_charts.css'),('/inventory-count.js','inventory-count.js'),('/styles.css','styles.css')]:
         app.add_api_route(route,make_asset(filename),methods=['GET'],include_in_schema=False)
     if release_policy:
         from .offline_release import install as install_release

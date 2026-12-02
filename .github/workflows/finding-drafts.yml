@@ -1,0 +1,42 @@
+name: Finding drafts - Issue47
+on:
+  push:
+    branches: [feat/issue47-finding-drafts]
+  pull_request:
+    branches: [feat/writeoff-analytics-v1-20261113]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: finding-drafts-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  finding-drafts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q server tests/finding_drafts_browser.py
+      - run: node --check release_online/finding_drafts.js
+      - name: Existing online, ACL, checklist and analytics API regressions
+        run: python -m unittest -v tests.test_api tests.test_offline_release tests.test_viewer tests.test_writeoff_pilot
+      - run: python -m playwright install --with-deps chromium
+      - name: Real isolated PG17, durable browser restart, photos and Android
+        run: python -m tests.finding_drafts_browser --output "$RUNNER_TEMP/issue47-ui"
+      - name: Preserve checklist implementation and unrelated application source
+        run: |
+          git diff --exit-code dac079effb7892e7e96e776c50c08c3ddccabbb6 HEAD -- release_online/app.js release_online/sync.js release_online/checklists.js release_online/inventory-count.js release_online/writeoff_analytics.js release_online/writeoff_charts.js server/postgres offline
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Issue47-UI-check
+          path: ${{ runner.temp }}/issue47-ui
+          retention-days: 14
