@@ -41,6 +41,9 @@ def run(output):
                 page=ctx.pages[0];page.on('pageerror',lambda e:errors.append(str(e)))
                 def login(role):
                     page.goto(origin)
+                    page.locator('#login-form, .workspace').first.wait_for(state='visible',timeout=15000)
+                    if page.locator('.workspace').count() and page.evaluate('sessionUser?.username')!=role:
+                        page.locator('[data-action=logout]').click();expect(page.locator('#login-form')).to_be_visible()
                     if page.locator('#username').count():
                         page.locator('#username').fill(role);page.locator('#password').fill(accounts[role]['password'])
                         page.locator('#login-form button').click()
@@ -131,7 +134,7 @@ def run(output):
                 new();page.locator('[name=title]').fill('ДЕМО · Второй черновик');saved()
                 assert len(docs())==2
                 page.locator('[data-action=close-modal]').first.click()
-                page.locator('[data-action=logout]').click();login('inspector');new()
+                page.locator('[data-action=logout]').click();expect(page.locator('#login-form')).to_be_visible();login('inspector');new()
                 expect(page.locator('[name=title]')).to_have_value('')
                 page.locator('[name=title]').fill('ДЕМО · Приватный inspector');saved()
                 page.locator('[data-action=close-modal]').first.click()
