@@ -1,0 +1,98 @@
+name: Finding drafts - Issue47
+on:
+  push:
+    branches: [feat/issue47-finding-drafts]
+  pull_request:
+    branches: [feat/writeoff-analytics-v1-20261113]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: finding-drafts-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  finding-drafts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q server tests/finding_drafts_browser.py
+      - run: node --check release_online/finding_drafts.js
+      - name: Existing online, ACL, checklist and analytics API regressions
+        run: python -m unittest -v tests.test_api tests.test_offline_release tests.test_viewer tests.test_writeoff_pilot
+      - run: python -m playwright install --with-deps chromium
+      - name: Real isolated PG17, durable browser restart, photos and Android
+        run: python -m tests.finding_drafts_browser --output "$RUNNER_TEMP/issue47-ui"
+      - name: Preserve checklist implementation and unrelated application source
+        run: |
+          git diff --exit-code dac079effb7892e7e96e776c50c08c3ddccabbb6 HEAD -- release_online/app.js release_online/sync.js release_online/checklists.js release_online/inventory-count.js release_online/writeoff_analytics.js release_online/writeoff_charts.js server/postgres offline
+      - name: Synthetic screenshot previews
+        if: always()
+        run: |
+          python - <<'PY'
+          import base64, os
+          from pathlib import Path
+          for name in ('desktop-draft.png', 'desktop-photos.png', 'draft-picker.png', 'android-draft.png', 'android-photos.png'):
+              path=Path(os.environ['RUNNER_TEMP'])/'issue47-ui'/name
+              if path.is_file(): print('ISSUE47_SCREENSHOT '+name+' '+base64.b64encode(path.read_bytes()).decode())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Issue47-UI-check
+          path: ${{ runner.temp }}/issue47-ui
+          retention-days: 14
+  preview-kit:
+    needs: finding-drafts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Reuse the verified source-only synthetic preview packager
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from tools.writeoff_demo.package import build,check
+          root=Path(os.environ['RUNNER_TEMP'])/'Issue47-Preview';build(root)
+          (root/'README-RU.md').write_bytes(Path('docs/FINDING_DRAFTS.md').read_bytes())
+          path=root/'package-manifest.json';data=json.loads(path.read_text())
+          data['files']['README-RU.md']=hashlib.sha256((root/'README-RU.md').read_bytes()).hexdigest()
+          path.write_text(json.dumps(data,indent=2)+'\n');print(json.dumps(check(root)))
+          PY
+      - name: Build exact managed release image, no deployment
+        run: docker build -t instrakt-issue47:test -f "$RUNNER_TEMP/Issue47-Preview/app-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/Issue47-Preview/app-source"
+      - name: Private HTTPS, three roles, PG17 and restart
+        run: python -m tests.writeoff_demo_container --kit "$RUNNER_TEMP/Issue47-Preview" --image instrakt-issue47:test --output "$RUNNER_TEMP/issue47-container.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Issue47-Preview
+          path: ${{ runner.temp }}/Issue47-Preview/
+          include-hidden-files: true
+          retention-days: 14
+      - uses: actions/download-artifact@v4
+        with:
+          name: Issue47-Preview
+          path: ${{ runner.temp }}/issue47-downloaded
+      - run: python -m tools.writeoff_demo.package check "$RUNNER_TEMP/issue47-downloaded"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Issue47-container-check
+          path: ${{ runner.temp }}/issue47-container.json
+          retention-days: 14
