@@ -47,6 +47,7 @@ def run(output):
                     expect(page.locator('.workspace')).to_be_visible()
                 def new():
                     page.evaluate("navTo('findings')");page.locator('[data-action=add-finding]').click()
+                    page.wait_for_function("document.querySelector('#finding-form') || document.querySelector('[data-fd-new]')")
                     if page.locator('[data-fd-new]').count():page.locator('[data-fd-new]').click()
                     expect(page.locator('#finding-form')).to_be_visible()
                 def saved():
@@ -78,6 +79,7 @@ def run(output):
                 expect(page.locator('[data-fd-preview] img')).to_have_count(2)
                 checks['all_fields_and_two_photos_after_reload']=True
                 saved();page.screenshot(path=str(output/'desktop-draft.png'))
+                page.locator('.modal').evaluate('e=>e.scrollTop=e.scrollHeight');page.screenshot(path=str(output/'desktop-photos.png'))
                 # Real browser process close/relaunch, not storage_state (which omits IDB).
                 page.locator('[data-action=close-modal]').first.click();ctx.close()
                 ctx=p.chromium.launch_persistent_context(str(profile),viewport={'width':1440,'height':1000},**launch)
@@ -135,6 +137,21 @@ def run(output):
                 expect(page.locator('#finding-form')).to_have_count(0)
                 assert len([d for d in docs() if d['owner']=='manager'])==1
                 checks['delete_confirmation_and_cancel']=True
+
+                # A real login in another tab must hide the previous account's form.
+                resume('ДЕМО · Второй черновик')
+                account_tab=ctx.new_page();account_tab.goto(origin)
+                expect(account_tab.locator('.workspace')).to_be_visible()
+                account_tab.locator('[data-action=logout]').click()
+                expect(page.locator('#login-form')).to_be_visible()
+                expect(page.locator('#finding-form')).to_have_count(0)
+                account_tab.locator('#username').fill('inspector');account_tab.locator('#password').fill(accounts['inspector']['password'])
+                account_tab.locator('#login-form button').click();expect(account_tab.locator('.workspace')).to_be_visible()
+                assert 'Приватный manager' not in page.locator('body').inner_text()
+                account_tab.close();page.goto(origin);expect(page.locator('.workspace')).to_be_visible()
+                page.locator('[data-action=logout]').click();login('manager')
+                checks['cross_tab_account_change_hides_form']=True
+
                 # Quota failure keeps the last durable version and visibly reports it.
                 resume('ДЕМО · Второй черновик')
                 page.evaluate("""() => {window.fdOriginalPut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...a){

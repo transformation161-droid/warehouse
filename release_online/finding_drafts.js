@@ -4,6 +4,20 @@
 const DATABASE='ksu-finding-drafts-v1',FIELDS=['siteId','section','title','description','severity','status','owner','dueDate','resolution'];
 let connection=null,active=null,opening=0;
 const dirty=new Set();
+
+const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('ksu-finding-draft-account'):null;
+const baseApi=api;
+api=async function(path,...args){
+ const result=await baseApi(path,...args);
+ if(channel&&(path==='login'||path==='logout'))channel.postMessage({type:'account',owner:path==='login'?result.id:null});
+ return result;
+};
+if(channel)channel.onmessage=event=>{
+ if(event.data?.type==='account'&&sessionUser&&event.data.owner!==sessionUser.id){
+  sessionUser=null;showLogin('Учётная запись изменена в другой вкладке. Ваши черновики сохранены.');
+ }
+};
+
 function identity(){return sessionUser&&initialized&&sessionUser.role!=='viewer'?sessionUser.id:null}
 function storage(){
  if(!connection)connection=new Promise((resolve,reject)=>{
