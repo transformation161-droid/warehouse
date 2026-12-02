@@ -1,0 +1,105 @@
+name: Existing inspection link and combined release
+on:
+  push:
+    branches: [feat/issue45-link-existing-inspection]
+  pull_request:
+    branches: [feat/issue47-finding-drafts]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: visit-link-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q server tests/test_visit_link.py tests/visit_link_acceptance.py
+      - run: node --check release_online/visit_link.js
+      - name: Targeted API, ACL, races, visits, calendar and previous regressions
+        run: python -m unittest -v tests.test_visit_link tests.test_visits tests.test_calendar tests.test_api tests.test_offline_release tests.test_viewer tests.test_writeoff_pilot
+      - run: python -m playwright install --with-deps chromium
+      - name: PG17 roles, UI, races, independent restore and previous production code rollback
+        run: python -m tests.visit_link_acceptance --output "$RUNNER_TEMP/issue45-checks"
+      - name: Preserve accepted finding drafts, checklist, SQL and unrelated source
+        run: |
+          git diff --exit-code 5f6e6bdc35333c10794fc0010cf1773f23c8e0e0 HEAD -- release_online/finding_drafts.js release_online/app.js release_online/sync.js release_online/checklists.js release_online/inventory-count.js release_online/writeoff_analytics.js release_online/writeoff_charts.js server/database.py server/postgres server/offline.py server/offline_schema.py offline deploy/managed_postgres
+      - name: Accepted Issue47 draft regression on combined candidate
+        run: python -m tests.finding_drafts_browser --output "$RUNNER_TEMP/issue47-regression"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Issue45-Checks
+          path: ${{ runner.temp }}/issue45-checks
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Issue47-Regression
+          path: ${{ runner.temp }}/issue47-regression
+          retention-days: 14
+  combined-package:
+    needs: targeted
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Existing source export and exact release image
+        run: |
+          python -m tools.writeoff_demo.package build "$RUNNER_TEMP/combined-container-kit"
+          docker build -t instrakt-47-45:test -f "$RUNNER_TEMP/combined-container-kit/app-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/combined-container-kit/app-source"
+      - name: Real private HTTPS, three roles, exports and restart
+        run: python -m tests.writeoff_demo_container --kit "$RUNNER_TEMP/combined-container-kit" --image instrakt-47-45:test --output "$RUNNER_TEMP/container-result.json"
+      - name: Prepare single production package without test fixture or data
+        run: |
+          python - <<'PY'
+          import json,os,shutil,subprocess
+          from pathlib import Path
+          from deploy.release_candidate.bundle import verify
+          root=Path(os.environ['RUNNER_TEMP'])/'INSTRAKT-Production-47-45';root.mkdir()
+          shutil.copytree(Path(os.environ['RUNNER_TEMP'])/'combined-container-kit'/'app-source',root/'app-source')
+          sha=verify(root/'app-source')
+          assert sha==subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          assert (root/'app-source/release_online/finding_drafts.js').read_bytes()==subprocess.check_output(['git','show','5f6e6bdc35333c10794fc0010cf1773f23c8e0e0:release_online/finding_drafts.js'])
+          for name in ('release_online/visit_link.js','server/visit_link.py'):assert (root/'app-source'/name).is_file()
+          for name in ('tools/Invoke-ManagedPostgres.ps1','tools/Test-ManagedPostgresBackup.ps1','docs/PR46_RELEASE_COMMANDS.md','docs/RELEASE_GO_NO_GO.md','docs/FINDING_DRAFTS.md','docs/RELEASE_47_45.md'):
+              target=root/'owner-tools'/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(Path(name).read_bytes())
+          (root/'README-RU.md').write_bytes(Path('docs/RELEASE_47_45.md').read_bytes())
+          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'development_base':'5f6e6bdc35333c10794fc0010cf1773f23c8e0e0','last_known_production':'dac079effb7892e7e96e776c50c08c3ddccabbb6','issues':[47,45],'schema_migration':False,'production_verified_live':False,'deployed':False,'corporate_data_included':False},indent=2)+'\n')
+          print('Verified combined source SHA: '+sha)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INSTRAKT-Production-47-45
+          path: ${{ runner.temp }}/INSTRAKT-Production-47-45/
+          include-hidden-files: true
+          retention-days: 14
+      - uses: actions/download-artifact@v4
+        with:
+          name: INSTRAKT-Production-47-45
+          path: ${{ runner.temp }}/production-downloaded
+      - name: Recheck downloaded production source
+        run: python -m deploy.release_candidate.bundle --verify "$RUNNER_TEMP/production-downloaded/app-source"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Combined-Container-Check
+          path: ${{ runner.temp }}/container-result.json
+          retention-days: 14
