@@ -6,10 +6,10 @@ import psycopg
 from fastapi import Request
 from pydantic import Field
 
-from .database import digest
+from .database import digest, now
 from .models import Model
 from .offline import canonical, receipt, store_receipt
-from .service import accessible, fail, get_record, save_record
+from .service import accessible, fail, get_record
 
 
 class LinkInspection(Model):
@@ -101,9 +101,14 @@ def link(db, actor, ident, body):
                 fail('Этот акт уже связан с другим выездом', 409)
             if db.backend == 'postgresql':
                 db.check_capacity(con, 65536)
-            # Writes exactly one existing visit. No inspection/finding or historical audit is rewritten.
-            save_record(con, actor, 'visits', ident,
-                        {**visit, 'status':'completed', 'inspectionId':body.inspectionId}, body.expectedVersion)
+            assignee = con.execute('select * from users where id=? and active=1', (visit['assignedTo'],)).fetchone()
+            if not assignee or assignee['role'] == 'viewer' or not accessible(con, dict(assignee), row['site_id']):
+                fail('Назначенному исполнителю больше недоступен объект', 422)
+            # Preserve even historical display names/legacy fields byte-for-value.
+            # Existing database RLS, version/terminal guards and audit triggers remain in force.
+            data = {**visit, 'status':'completed', 'inspectionId':body.inspectionId}
+            con.execute("update records set data=?,version=version+1,updated_at=? where collection='visits' and id=?",
+                        (json.dumps(data, ensure_ascii=False, sort_keys=True), now(), ident))
             updated = get_record(con, 'visits', ident)
             return store_receipt(con, actor, body.mutationId, 'changes', body_hash, 200,
                 {'visitId':ident, 'inspectionId':body.inspectionId, 'version':updated['version'],

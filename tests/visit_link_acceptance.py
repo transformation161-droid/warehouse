@@ -44,7 +44,7 @@ def run(output):
         with patch.dict(os.environ,clients),patch('tests.writeoff_environment.environment',lambda **_:environment(one_cluster=False)),pilot(origin) as (app,accounts,pg):
             qa=VisitLinks('test_existing_act_links_once_with_audit_and_unchanged_history');qa.app=app
             def client(username,password):
-                result=TestClient(app,headers={'Origin':origin})
+                result=TestClient(app,base_url=origin,headers={'Origin':origin})
                 response=result.post('/api/login',json={'username':username,'password':password})
                 assert response.status_code==200,response.text
                 result.headers['X-CSRF-Token']=response.json()['csrf']
@@ -67,7 +67,7 @@ from server.app import create_app
 from fastapi.testclient import TestClient
 v=json.load(sys.stdin);app=create_app('postgresql',v['origin'],False)
 try:
- with TestClient(app,headers={'Origin':v['origin']}) as c:
+ with TestClient(app,base_url=v['origin'],headers={'Origin':v['origin']}) as c:
   r=c.post('/api/login',json={'username':'manager','password':v['password']});assert r.status_code==200
   c.headers['X-CSRF-Token']=r.json()['csrf']
   state=c.get('/api/state').json()

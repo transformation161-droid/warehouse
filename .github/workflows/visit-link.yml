@@ -82,7 +82,10 @@ jobs:
           for name in ('release_online/visit_link.js','server/visit_link.py'):assert (root/'app-source'/name).is_file()
           for name in ('tools/Invoke-ManagedPostgres.ps1','tools/Test-ManagedPostgresBackup.ps1','docs/PR46_RELEASE_COMMANDS.md','docs/RELEASE_GO_NO_GO.md','docs/FINDING_DRAFTS.md','docs/RELEASE_47_45.md'):
               target=root/'owner-tools'/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(Path(name).read_bytes())
-          (root/'README-RU.md').write_bytes(Path('docs/RELEASE_47_45.md').read_bytes())
+          guide=Path('docs/RELEASE_47_45.md').read_text()
+          for name in ('FINDING_DRAFTS.md','PR46_RELEASE_COMMANDS.md','RELEASE_GO_NO_GO.md'):
+              guide=guide.replace(']('+name+')','](owner-tools/docs/'+name+')')
+          (root/'README-RU.md').write_text(guide)
           (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'development_base':'5f6e6bdc35333c10794fc0010cf1773f23c8e0e0','last_known_production':'dac079effb7892e7e96e776c50c08c3ddccabbb6','issues':[47,45],'schema_migration':False,'production_verified_live':False,'deployed':False,'corporate_data_included':False},indent=2)+'\n')
           print('Verified combined source SHA: '+sha)
           PY

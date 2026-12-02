@@ -3,13 +3,14 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from unittest.mock import patch
 from uuid import uuid4
+import unittest
 
 from fastapi.testclient import TestClient
 from tests.test_visits import Visits
 from tests import test_api
 
 
-class VisitLinks(test_api.unittest.TestCase):
+class VisitLinks(unittest.TestCase):
     setUp = Visits.setUp
     tearDown = Visits.tearDown
     client = Visits.client
@@ -173,4 +174,35 @@ class VisitLinks(test_api.unittest.TestCase):
             body=self.body(visit,act);body[field]=value
             self.assertEqual(self.link(visit,act,body=body).status_code,422)
         self.assertEqual(self.state()['inspections'][0],act)
+        self.assertEqual(len(self.history()),1)
+
+    def test_historical_visit_display_name_and_requisites_are_preserved(self):
+        visit=self.visit();act=self.act()
+        with self.app.state.db.connect() as con:
+            con.execute("update users set name='ДЕМО · Новое имя' where id='inspector'")
+        self.assertEqual(self.link(visit,act).status_code,200)
+        after=self.state()['visits'][0]
+        for key in ('siteId','date','kind','assignedTo','assignee','goal','createdBy','createdAt'):
+            self.assertEqual(after[key],visit[key],key)
+
+    def test_plan_edit_racing_link_cannot_be_silently_overwritten(self):
+        visit=self.visit();act=self.act()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            linked=pool.submit(lambda:self.link(visit,act).status_code)
+            edited=pool.submit(lambda:self.edit(visit,self.manager,date='2026-11-05').status_code)
+            codes=(linked.result(),edited.result())
+        self.assertIn(codes,[(200,403),(409,200)])
+        after=self.state()['visits'][0]
+        self.assertEqual((after['status'],after['date']),
+                         ('completed','2026-11-04') if codes[0]==200 else ('planned','2026-11-05'))
+
+    def test_other_operation_receipt_id_cannot_be_reused_for_link(self):
+        visit=self.visit();act=self.act()
+        with self.app.state.db.connect() as con:
+            mutation=con.execute("select id from operation_receipts where user_id='manager'").fetchone()
+        if mutation is None:
+            self.change(self.manager,'questions',{'section':'ДЕМО','title':'ДЕМО новая операция'},'other-operation')
+            with self.app.state.db.connect() as con:
+                mutation=con.execute("select id from operation_receipts where user_id='manager'").fetchone()
+        self.assertEqual(self.link(visit,act,body=self.body(visit,act,mutation[0])).status_code,409)
         self.assertEqual(len(self.history()),1)
