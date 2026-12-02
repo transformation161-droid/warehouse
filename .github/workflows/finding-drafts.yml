@@ -40,7 +40,7 @@ jobs:
           python - <<'PY'
           import base64, os
           from pathlib import Path
-          for name in ('desktop-draft.png', 'desktop-photos.png', 'android-draft.png'):
+          for name in ('desktop-draft.png', 'desktop-photos.png', 'draft-picker.png', 'android-draft.png', 'android-photos.png'):
               path=Path(os.environ['RUNNER_TEMP'])/'issue47-ui'/name
               if path.is_file(): print('ISSUE47_SCREENSHOT '+name+' '+base64.b64encode(path.read_bytes()).decode())
           PY

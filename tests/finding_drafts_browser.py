@@ -55,6 +55,7 @@ def run(output):
                 def resume(title):
                     page.evaluate("navTo('findings')");page.locator('[data-action=add-finding]').click()
                     expect(page.locator('.modal')).to_contain_text('Черновики нарушений')
+                    if not (output/'draft-picker.png').exists():page.screenshot(path=str(output/'draft-picker.png'))
                     row=page.locator('.modal article').filter(has_text=title)
                     expect(row).to_have_count(1);row.locator('[data-fd-continue]').click()
                     expect(page.locator('#finding-form')).to_be_visible()
@@ -207,7 +208,10 @@ def run(output):
                 page.locator('[data-finding-upload=photo]').set_input_files(photo)
                 expect(page.locator('[data-fd-preview] img')).to_have_count(1);saved()
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
-                page.screenshot(path=str(output/'android-draft.png'),full_page=True)
+                page.screenshot(path=str(output/'android-draft.png'))
+                page.locator('.modal').evaluate('e=>e.scrollTop=e.scrollHeight')
+                expect(page.locator('[data-fd-delete]')).to_be_visible()
+                page.screenshot(path=str(output/'android-photos.png'))
                 page.reload();expect(page.locator('.workspace')).to_be_visible();resume('ДЕМО · Android черновик')
                 expect(page.locator('[data-fd-preview] img')).to_have_count(1)
                 # Double activation never creates two records.
