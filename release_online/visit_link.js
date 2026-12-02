@@ -28,7 +28,7 @@
       if(sessionUser?.id!==owner||sessionUser.role!=='manager'||ui.modal||pending||sending)return;
       active={id,owner,data,body:null};
       const {visit,candidates,otherDates,reasons}=data;
-      const rows=candidates.map(ins=>`<label class="card" style="display:block;margin:10px 0;padding:14px"><input type="radio" name="inspectionId" value="${attr(ins.id)}" required> <strong>${fmtDate(ins.date)}</strong> · ${esc(ins.inspector)}<div class="tiny muted">Акт: ${esc(ins.id)}</div></label>`).join('');
+      const rows=candidates.map(ins=>`<label class="card" style="display:block;margin:10px 0;padding:14px;overflow-wrap:anywhere"><input type="radio" name="inspectionId" value="${attr(ins.id)}" required> <strong>${fmtDate(ins.date)}</strong> · ${esc(ins.inspector)}<div class="tiny muted">Акт: ${esc(ins.id)}</div></label>`).join('');
       const different=otherDates.length?`<details class="section-gap"><summary>Акты с другой датой (${otherDates.length})</summary>${otherDates.map(ins=>`<p>${fmtDate(ins.date)} · ${esc(ins.inspector)} · ${esc(ins.id)}</p>`).join('')}<p class="muted">Дата плана исправляется отдельно через «Изменить». Дата акта сохраняется.</p></details>`:'';
       openModal(`<form id="visit-link-form"><p><strong>${esc(nameSite(visit.siteId))}</strong> · ${fmtDate(visit.date)} · ${esc(visit.assignee)}</p><p class="muted">Выберите существующий акт. Будет завершён только этот выезд; акт, его вопросы, фотографии и нарушения сохранятся.</p>${rows||`<div class="notice">${reasons.map(esc).join(' ')||'Подходящих актов нет.'}</div>`}${different}<p data-visit-link-status role="status" aria-live="polite"></p></form>`,
         'Связать проведённую проверку','Явная привязка без создания нового акта',false,
