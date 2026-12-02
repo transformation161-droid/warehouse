@@ -50,3 +50,49 @@ jobs:
           name: Issue47-UI-check
           path: ${{ runner.temp }}/issue47-ui
           retention-days: 14
+  preview-kit:
+    needs: finding-drafts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Reuse the verified source-only synthetic preview packager
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from tools.writeoff_demo.package import build,check
+          root=Path(os.environ['RUNNER_TEMP'])/'Issue47-Preview';build(root)
+          (root/'README-RU.md').write_bytes(Path('docs/FINDING_DRAFTS.md').read_bytes())
+          path=root/'package-manifest.json';data=json.loads(path.read_text())
+          data['files']['README-RU.md']=hashlib.sha256((root/'README-RU.md').read_bytes()).hexdigest()
+          path.write_text(json.dumps(data,indent=2)+'\n');print(json.dumps(check(root)))
+          PY
+      - name: Build exact managed release image, no deployment
+        run: docker build -t instrakt-issue47:test -f "$RUNNER_TEMP/Issue47-Preview/app-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/Issue47-Preview/app-source"
+      - name: Private HTTPS, three roles, PG17 and restart
+        run: python -m tests.writeoff_demo_container --kit "$RUNNER_TEMP/Issue47-Preview" --image instrakt-issue47:test --output "$RUNNER_TEMP/issue47-container.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Issue47-Preview
+          path: ${{ runner.temp }}/Issue47-Preview/
+          include-hidden-files: true
+          retention-days: 14
+      - uses: actions/download-artifact@v4
+        with:
+          name: Issue47-Preview
+          path: ${{ runner.temp }}/issue47-downloaded
+      - run: python -m tools.writeoff_demo.package check "$RUNNER_TEMP/issue47-downloaded"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Issue47-container-check
+          path: ${{ runner.temp }}/issue47-container.json
+          retention-days: 14

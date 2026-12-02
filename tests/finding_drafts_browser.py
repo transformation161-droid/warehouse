@@ -47,7 +47,7 @@ def run(output):
                     expect(page.locator('.workspace')).to_be_visible()
                 def new():
                     page.evaluate("navTo('findings')");page.locator('[data-action=add-finding]').click()
-                    page.wait_for_function("document.querySelector('#finding-form') || document.querySelector('[data-fd-new]')")
+                    page.wait_for_function("() => document.querySelector('#finding-form') || document.querySelector('[data-fd-new]')")
                     if page.locator('[data-fd-new]').count():page.locator('[data-fd-new]').click()
                     expect(page.locator('#finding-form')).to_be_visible()
                 def saved():
@@ -73,11 +73,11 @@ def run(output):
                 for kind in ('photo','evidence'):page.locator('[data-finding-upload='+kind+']').set_input_files(photo)
                 expect(page.locator('[data-fd-preview] img')).to_have_count(2);saved()
                 assert counts()==initial,'Draft text/photos must not write business data'
-                checks['no_server_write_before_save']=True
+                checks['no_server_write_before_save']=True;print('PASS: no_server_write_before_save',flush=True)
                 page.reload();expect(page.locator('.workspace')).to_be_visible();resume(values['title'])
                 for key,value in values.items():expect(page.locator('#finding-form [name='+key+']')).to_have_value(value)
                 expect(page.locator('[data-fd-preview] img')).to_have_count(2)
-                checks['all_fields_and_two_photos_after_reload']=True
+                checks['all_fields_and_two_photos_after_reload']=True;print('PASS: all_fields_and_two_photos_after_reload',flush=True)
                 saved();page.screenshot(path=str(output/'desktop-draft.png'))
                 page.locator('.modal').evaluate('e=>e.scrollTop=e.scrollHeight');page.screenshot(path=str(output/'desktop-photos.png'))
                 # Real browser process close/relaunch, not storage_state (which omits IDB).
@@ -86,7 +86,7 @@ def run(output):
                 page=ctx.pages[0];page.on('pageerror',lambda e:errors.append(str(e)));login('manager');resume(values['title'])
                 expect(page.locator('[name=description]')).to_have_value(values['description'])
                 expect(page.locator('[data-fd-preview] img')).to_have_count(2)
-                checks['browser_process_restart']=True
+                checks['browser_process_restart']=True;print('PASS: browser_process_restart',flush=True)
                 ctx.set_offline(True)
                 page.locator('[name=description]').fill('ДЕМО · Изменено без сети');saved()
                 page.locator('[data-action=save-finding]').click()
@@ -94,14 +94,14 @@ def run(output):
                 assert counts()==initial
                 ctx.set_offline(False);page.reload();expect(page.locator('.workspace')).to_be_visible();resume(values['title'])
                 expect(page.locator('[name=description]')).to_have_value('ДЕМО · Изменено без сети')
-                checks['offline_edit_and_failed_submission_retained']=True
+                checks['offline_edit_and_failed_submission_retained']=True;print('PASS: offline_edit_and_failed_submission_retained',flush=True)
                 # A definite server error retains the draft and stable request.
                 ctx.route('**/api/changes',lambda r:r.fulfill(status=500,content_type='application/json',body='{"detail":"ДЕМО · Временная ошибка"}'))
                 page.locator('[data-action=save-finding]').click()
                 expect(page.locator('[data-fd-status]')).to_contain_text('Отправка не подтверждена')
                 request=next(d['request'] for d in docs() if d['title']==values['title'])
                 assert request and counts()[0]==0
-                checks['server_error_keeps_draft']=True
+                checks['server_error_keeps_draft']=True;print('PASS: server_error_keeps_draft',flush=True)
                 ctx.unroute('**/api/changes')
                 # Real server commit followed by a lost network response.
                 requests=[]
@@ -116,7 +116,7 @@ def run(output):
                 expect(page.locator('#finding-form')).to_have_count(0)
                 assert counts()[0]==1 and not docs()
                 assert requests==[request]
-                checks['lost_success_reply_retry_no_duplicate_and_cleanup']=True
+                checks['lost_success_reply_retry_no_duplicate_and_cleanup']=True;print('PASS: lost_success_reply_retry_no_duplicate_and_cleanup',flush=True)
                 # Two drafts survive "Create new"; none is silently overwritten.
                 new();page.locator('[name=title]').fill('ДЕМО · Приватный manager');saved()
                 page.locator('[data-action=close-modal]').first.click()
@@ -129,14 +129,14 @@ def run(output):
                 page.locator('[data-action=close-modal]').first.click()
                 page.locator('[data-action=logout]').click();login('manager');resume('ДЕМО · Приватный manager')
                 expect(page.locator('[name=title]')).to_have_value('ДЕМО · Приватный manager')
-                checks['account_isolation_and_create_new_preserves_previous']=True
+                checks['account_isolation_and_create_new_preserves_previous']=True;print('PASS: account_isolation_and_create_new_preserves_previous',flush=True)
                 # Explicit discard requires confirmation; declining keeps it.
                 page.once('dialog',lambda d:d.dismiss());page.locator('[data-fd-delete]').click()
                 expect(page.locator('#finding-form')).to_be_visible()
                 page.once('dialog',lambda d:d.accept());page.locator('[data-fd-delete]').click()
                 expect(page.locator('#finding-form')).to_have_count(0)
                 assert len([d for d in docs() if d['owner']=='manager'])==1
-                checks['delete_confirmation_and_cancel']=True
+                checks['delete_confirmation_and_cancel']=True;print('PASS: delete_confirmation_and_cancel',flush=True)
 
                 # A real login in another tab must hide the previous account's form.
                 resume('ДЕМО · Второй черновик')
@@ -150,7 +150,7 @@ def run(output):
                 assert 'Приватный manager' not in page.locator('body').inner_text()
                 account_tab.close();page.goto(origin);expect(page.locator('.workspace')).to_be_visible()
                 page.locator('[data-action=logout]').click();login('manager')
-                checks['cross_tab_account_change_hides_form']=True
+                checks['cross_tab_account_change_hides_form']=True;print('PASS: cross_tab_account_change_hides_form',flush=True)
 
                 # Quota failure keeps the last durable version and visibly reports it.
                 resume('ДЕМО · Второй черновик')
@@ -162,7 +162,7 @@ def run(output):
                 assert any(d['title']=='ДЕМО · Второй черновик' for d in docs())
                 page.evaluate('IDBObjectStore.prototype.put=fdOriginalPut')
                 page.locator('[name=title]').fill('ДЕМО · Второй черновик');saved()
-                checks['quota_error_visible_and_previous_copy_intact']=True
+                checks['quota_error_visible_and_previous_copy_intact']=True;print('PASS: quota_error_visible_and_previous_copy_intact',flush=True)
                 # Same-account tabs: stale writes cannot replace a newer draft.
                 page.locator('[data-action=close-modal]').first.click()
                 other=ctx.new_page();other.goto(origin);expect(other.locator('.sidebar')).to_be_visible()
@@ -172,7 +172,7 @@ def run(output):
                 page.locator('[name=description]').fill('ДЕМО · Победившая версия');saved()
                 other.locator('[name=description]').fill('ДЕМО · Устаревшая версия')
                 expect(other.locator('[data-fd-status]')).to_contain_text('другой вкладке')
-                checks['stale_tab_conflict_no_overwrite']=True
+                checks['stale_tab_conflict_no_overwrite']=True;print('PASS: stale_tab_conflict_no_overwrite',flush=True)
                 other.close();page.locator('[data-action=close-modal]').first.click()
                 # Existing checklist autosave uses the original, separate database/key.
                 page.evaluate("navTo('audits')");page.locator('[data-action=start-audit]').first.click()
@@ -184,7 +184,7 @@ def run(output):
                 assert stored and stored['data']['answers'][question]['status']=='ok'
                 page.reload();expect(page.locator('[data-answer="'+question+'"][data-value=ok]')).to_have_class(__import__('re').compile('active'))
                 assert len([d for d in docs() if d['owner']=='manager'])==1
-                checks['existing_checklist_autosave_and_restore_unchanged']=True
+                checks['existing_checklist_autosave_and_restore_unchanged']=True;print('PASS: existing_checklist_autosave_and_restore_unchanged',flush=True)
                 # Leave the checklist untouched, close this browser, use an Android profile.
                 ctx.close()
                 ctx=p.chromium.launch_persistent_context(str(root/'android-profile'),viewport={'width':412,'height':915},is_mobile=True,has_touch=True,
@@ -201,7 +201,7 @@ def run(output):
                 # Double activation never creates two records.
                 before=counts()[0];page.locator('[data-action=save-finding]').dblclick()
                 expect(page.locator('#finding-form')).to_have_count(0);assert counts()[0]==before+1
-                checks['android_touch_reload_photos_and_double_submit']=True
+                checks['android_touch_reload_photos_and_double_submit']=True;print('PASS: android_touch_reload_photos_and_double_submit',flush=True)
                 assert not errors,errors
                 ctx.close()
         finally:server.should_exit=True;thread.join(timeout=10)

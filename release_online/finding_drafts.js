@@ -115,6 +115,7 @@ function paint(st){
  const save=document.querySelector('[data-action="save-finding"]');
  if(save){save.disabled=st.busy||st.photoWork>0;save.textContent=st.busy?'Сохраняем…':st.doc.request?'Повторить отправку':'Сохранить'}
  const footer=document.querySelector('.modal-footer');
+ if(footer)footer.style.flexWrap='wrap';
  if(footer&&!footer.querySelector('[data-fd-delete]')){
   const button=document.createElement('button');button.type='button';button.className='btn secondary';button.dataset.fdDelete='';button.textContent='Удалить черновик';footer.prepend(button);
  }
