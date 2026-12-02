@@ -174,6 +174,7 @@ def run(output):
                 page.locator('[data-action=close-modal]').first.click()
                 expect(page.locator('#finding-form')).to_be_visible()
                 expect(page.locator('[name=title]')).to_have_value('ДЕМО · Не сохранено из-за квоты')
+                expect(page.locator('[data-fd-status]')).to_contain_text('Ошибка сохранения')
                 page.evaluate('() => { IDBObjectStore.prototype.put=window.fdOriginalPut; }')
                 page.locator('[name=title]').fill('ДЕМО · Второй черновик');saved()
                 checks['quota_error_visible_and_previous_copy_intact']=True;print('PASS: quota_error_visible_and_previous_copy_intact',flush=True)

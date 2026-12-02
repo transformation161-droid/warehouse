@@ -163,8 +163,9 @@ closeModal=function(){
  }
  if(st?.touched&&!st.deleted){
   capture(st);
-  persist(st).then(()=>{
-   if(active===st&&!st.busy&&!st.photoWork){detached(st,false);active=null;baseClose()}
+  const closing=persist(st),closeSerial=st.writeSerial;
+  closing.then(()=>{
+   if(active===st&&st.writeSerial===closeSerial&&!st.busy&&!st.photoWork){detached(st,false);active=null;baseClose()}
   }).catch(()=>{});
   return;
  }
