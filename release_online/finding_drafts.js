@@ -44,7 +44,7 @@ async function update(doc,revision,remove=false){
   const s=tx.objectStore('drafts'),get=s.get(doc.key);let failure;
   get.onsuccess=()=>{
    try{
-    if((get.result?.revision||0)!==revision)throw Error('Черновик изменён в другой вкладке. Ваш ввод остаётся в этой форме; не закрывайте её.');
+    if((get.result?.revision||0)!==revision){const e=Error('Черновик изменён в другой вкладке. Ваш ввод остаётся в этой форме; не закрывайте её.');e.code='draft-conflict';throw e}
     if(remove)s.delete(doc.key);else s.put({...doc,revision:revision+1});
    }catch(e){failure=e;tx.abort()}
   };
@@ -73,12 +73,12 @@ function persist(st){
   if(st.writeSerial===writeSerial){if(!st.photoWork)dirty.delete(st);status(st,st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':'Черновик сохранён на этом устройстве')}
  });
  st.tail=task.catch(()=>{});
- return task.catch(e=>{st.failed=true;dirty.add(st);status(st,'Ошибка сохранения черновика. Не закрывайте страницу: '+e.message,true);throw e});
+ return task.catch(e=>{st.failed=true;st.conflict=e.code==='draft-conflict';dirty.add(st);status(st,'Ошибка сохранения черновика. Не закрывайте страницу: '+e.message,true);throw e});
 }
 function changed(st){st.doc.sequence=++st.sequence;capture(st);return persist(st)}
-function detached(st){
+function detached(st,save=true){
  capture(st);
- if(st.touched&&!st.deleted)persist(st).catch(()=>{if(identity()===st.doc.owner)toast('Не удалось сохранить черновик на устройстве. Не закрывайте страницу.',true)});
+ if(save&&st.touched&&!st.deleted)persist(st).catch(()=>{if(identity()===st.doc.owner)toast('Не удалось сохранить черновик на устройстве. Не закрывайте страницу.',true)});
  for(const url of st.urls)URL.revokeObjectURL(url);st.urls=[];
 }
 function paint(st){
@@ -154,7 +154,21 @@ findingForm=function(f){
 };
 closeModal=function(){
  if(active?.busy)return toast('Дождитесь результата отправки. Черновик сохраняется.',true);
- ++opening;if(active){detached(active);active=null}
+ if(active?.photoWork)return toast('Дождитесь подготовки и сохранения фото, затем закройте форму.',true);
+ ++opening;
+ const st=active;
+ if(st?.conflict){
+  if(!confirm('Черновик уже изменён в другой вкладке. Отказаться от несохранённых изменений только этой формы и закрыть её? Сохранённая версия другой вкладки останется.'))return;
+  dirty.delete(st);detached(st,false);active=null;return baseClose();
+ }
+ if(st?.touched&&!st.deleted){
+  capture(st);
+  persist(st).then(()=>{
+   if(active===st&&!st.busy&&!st.photoWork){detached(st,false);active=null;baseClose()}
+  }).catch(()=>{});
+  return;
+ }
+ if(st){detached(st,false);active=null}
  return baseClose();
 };
 renderModal=function(){

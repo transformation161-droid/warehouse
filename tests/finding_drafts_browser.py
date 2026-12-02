@@ -167,6 +167,9 @@ def run(output):
                 page.locator('[name=title]').fill('ДЕМО · Не сохранено из-за квоты')
                 expect(page.locator('[data-fd-status]')).to_contain_text('Ошибка сохранения')
                 assert any(d['title']=='ДЕМО · Второй черновик' for d in docs())
+                page.locator('[data-action=close-modal]').first.click()
+                expect(page.locator('#finding-form')).to_be_visible()
+                expect(page.locator('[name=title]')).to_have_value('ДЕМО · Не сохранено из-за квоты')
                 page.evaluate('() => { IDBObjectStore.prototype.put=window.fdOriginalPut; }')
                 page.locator('[name=title]').fill('ДЕМО · Второй черновик');saved()
                 checks['quota_error_visible_and_previous_copy_intact']=True;print('PASS: quota_error_visible_and_previous_copy_intact',flush=True)
@@ -179,6 +182,8 @@ def run(output):
                 page.locator('[name=description]').fill('ДЕМО · Победившая версия');saved()
                 other.locator('[name=description]').fill('ДЕМО · Устаревшая версия')
                 expect(other.locator('[data-fd-status]')).to_contain_text('другой вкладке')
+                other.once('dialog',lambda d:d.accept());other.locator('[data-action=close-modal]').first.click()
+                expect(other.locator('#finding-form')).to_have_count(0)
                 checks['stale_tab_conflict_no_overwrite']=True;print('PASS: stale_tab_conflict_no_overwrite',flush=True)
                 other.close();page.locator('[data-action=close-modal]').first.click()
                 # Existing checklist autosave uses the original, separate database/key.
