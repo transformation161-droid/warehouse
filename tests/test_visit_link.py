@@ -6,20 +6,20 @@ from uuid import uuid4
 import unittest
 
 from fastapi.testclient import TestClient
-from tests.test_visits import Visits
+from tests import test_visits
 from tests import test_api
 
 
 class VisitLinks(unittest.TestCase):
-    setUp = Visits.setUp
-    tearDown = Visits.tearDown
-    client = Visits.client
-    state = Visits.state
-    change = Visits.change
-    visit = Visits.visit
-    edit = Visits.edit
-    history = Visits.history
-    inspection = Visits.inspection
+    setUp = test_visits.Visits.setUp
+    tearDown = test_visits.Visits.tearDown
+    client = test_visits.Visits.client
+    state = test_visits.Visits.state
+    change = test_visits.Visits.change
+    visit = test_visits.Visits.visit
+    edit = test_visits.Visits.edit
+    history = test_visits.Visits.history
+    inspection = test_visits.Visits.inspection
     photo = test_api.API.photo
 
     def act(self, ident='act', client=None, **values):

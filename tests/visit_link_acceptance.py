@@ -1,7 +1,6 @@
 """Issue45: real PG17 roles, UI, races, independent restore and code-only rollback."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import functools
 import json
 import os
 from pathlib import Path
@@ -173,7 +172,7 @@ finally:app.state.import_jobs.close()
                         login('manager');action('no-candidates').click()
                         expect(page.locator('#visit-link-form')).to_contain_text('Есть акты с другой датой')
                         assert page.locator('[data-action=confirm-inspection-link]').count()==0
-                        page.locator('[data-action=close-modal]').click()
+                        page.locator('[data-action=close-modal]').last.click()
                         passed('ui_no_candidate_reason_and_no_implicit_date_change')
                         action('ui-visit').click()
                         radios=page.locator('#visit-link-form input[type=radio]')

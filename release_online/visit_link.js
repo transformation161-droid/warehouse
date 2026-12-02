@@ -25,7 +25,7 @@
     loading=true;const owner=sessionUser.id;
     try{
       const data=await api('visits/'+encodeURIComponent(id)+'/inspection-candidates');
-      if(sessionUser?.id!==owner||sessionUser.role!=='manager')return;
+      if(sessionUser?.id!==owner||sessionUser.role!=='manager'||ui.modal||pending||sending)return;
       active={id,owner,data,body:null};
       const {visit,candidates,otherDates,reasons}=data;
       const rows=candidates.map(ins=>`<label class="card" style="display:block;margin:10px 0;padding:14px"><input type="radio" name="inspectionId" value="${attr(ins.id)}" required> <strong>${fmtDate(ins.date)}</strong> · ${esc(ins.inspector)}<div class="tiny muted">Акт: ${esc(ins.id)}</div></label>`).join('');
@@ -68,7 +68,15 @@
       if(button){button.disabled=error.status===409;button.textContent='Повторить отправку'}
     }finally{busy=false}
   }
+  document.addEventListener('keydown',event=>{
+    if(busy&&event.key==='Escape'&&document.querySelector('#visit-link-form')){
+      event.preventDefault();event.stopImmediatePropagation();
+    }
+  },true);
   document.addEventListener('click',event=>{
+    if(busy&&event.target.matches('[data-backdrop]')&&document.querySelector('#visit-link-form')){
+      event.preventDefault();event.stopImmediatePropagation();return;
+    }
     const button=event.target.closest('[data-action]');if(!button)return;
     if(button.dataset.action==='link-existing-inspection'){event.preventDefault();open(button.dataset.id)}
     if(button.dataset.action==='confirm-inspection-link'){event.preventDefault();submit()}
