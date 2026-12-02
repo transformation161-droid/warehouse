@@ -49,13 +49,13 @@ function capture(st){
  for(const k of FIELDS)st.doc.fields[k]=form.elements[k]?.value||'';
 }
 function persist(st){
- const value=structuredClone(st.doc);value.updated=Date.now();dirty.add(st);
+ const value=structuredClone(st.doc),writeSerial=st.writeSerial=(st.writeSerial||0)+1;value.updated=Date.now();dirty.add(st);
  status(st,'Сохраняем черновик…');
  const task=st.tail.then(async()=>{
   if(st.deleted)return;
   st.revision=await update(value,st.revision);
   st.saved=true;st.failed=false;
-  if(st.sequence===value.sequence){dirty.delete(st);status(st,'Черновик сохранён на этом устройстве')}
+  if(st.writeSerial===writeSerial){dirty.delete(st);status(st,st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':'Черновик сохранён на этом устройстве')}
  });
  st.tail=task.catch(()=>{});
  return task.catch(e=>{st.failed=true;dirty.add(st);status(st,'Ошибка сохранения черновика. Не закрывайте страницу: '+e.message,true);throw e});
@@ -79,10 +79,11 @@ function paint(st){
   input.value=value;
  }
  for(const k of ['description','resolution'])form.elements[k].maxLength=4000;
+ form.elements.owner.maxLength=120;
  form.querySelectorAll('input,select,textarea').forEach(e=>e.disabled=!!st.doc.request||st.busy);
  let note=form.querySelector('[data-fd-status]');
  if(!note){note=document.createElement('p');note.dataset.fdStatus='';note.className='tiny muted';note.setAttribute('role','status');note.setAttribute('aria-live','polite');form.prepend(note)}
- note.textContent=st.feedback?st.feedback:st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':st.failed?'Ошибка сохранения черновика. Не закрывайте страницу.':st.saved?'Черновик сохранён на этом устройстве':'Черновик сохраняется только на этом устройстве';
+ note.textContent=st.feedback?st.feedback:st.failed?'Ошибка сохранения черновика. Не закрывайте страницу.':st.photoWork?'Подготавливаем и сохраняем фото…':st.busy?'Сохраняем нарушение…':dirty.has(st)?'Сохраняем черновик…':st.doc.request?'Отправка не подтверждена. Повторите тот же запрос; черновик сохранён.':st.failed?'Ошибка сохранения черновика. Не закрывайте страницу.':st.saved?'Черновик сохранён на этом устройстве':'Черновик сохраняется только на этом устройстве';
  for(const url of st.urls)URL.revokeObjectURL(url);st.urls=[];
  for(const kind of ['photo','evidence']){
   const input=form.querySelector('[data-finding-upload="'+kind+'"]');if(!input)continue;

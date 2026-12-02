@@ -34,6 +34,16 @@ jobs:
       - name: Preserve checklist implementation and unrelated application source
         run: |
           git diff --exit-code dac079effb7892e7e96e776c50c08c3ddccabbb6 HEAD -- release_online/app.js release_online/sync.js release_online/checklists.js release_online/inventory-count.js release_online/writeoff_analytics.js release_online/writeoff_charts.js server/postgres offline
+      - name: Synthetic screenshot previews
+        if: always()
+        run: |
+          python - <<'PY'
+          import base64, os
+          from pathlib import Path
+          for name in ('desktop-draft.png', 'android-draft.png'):
+              path=Path(os.environ['RUNNER_TEMP'])/'issue47-ui'/name
+              if path.is_file(): print('ISSUE47_SCREENSHOT '+name+' '+base64.b64encode(path.read_bytes()).decode())
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
