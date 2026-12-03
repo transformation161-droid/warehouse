@@ -8,7 +8,8 @@ function docker {
     if ($values[0] -eq 'run' -and $values -contains 'server.managed_pg' -and $values -contains '--name') {
         $values=@('run','--network',("container:"+$SourceContainer)) + @($values | Select-Object -Skip 1)
     }
-    & $realDocker @values
+    if ($values -contains '-i') { $input | & $realDocker @values }
+    else { & $realDocker @values }
 }
 if ($VerifyOnly) {
     & (Join-Path $PSScriptRoot '../tools/Invoke-ManagedPostgres.ps1') -Operation verify -Role backup -EnvFile $EnvFile -Source $VerifyReport -OutputDirectory $VerifyOutput -Image $Image

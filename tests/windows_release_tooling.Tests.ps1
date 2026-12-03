@@ -97,7 +97,8 @@ try {
     Passed 'native_windows_process_state_reload_reuses_prepared_commit'
     $preferences=Join-Path $root 'preferences.json';WriteUtf8 $preferences (@{backupEnv=$envFile} | ConvertTo-Json)
     Assert ((Get-ReleaseEnv '' '' $preferences) -ceq $envFile) 'Backup env hint not reused'
-    Passed 'previous_backup_env_path_reused_without_reading_or_printing_secret'
+    Assert (-not (Get-Content -Raw (Join-Path $work 'release-state.json')).Contains('SYNTHETIC_ONLY')) 'DSN value persisted in release state'
+    Passed 'previous_backup_env_path_reused_without_persisting_or_printing_secret'
 
     $script:dumpCalls=0;$script:restoreCalls=0;$script:verifyCalls=0;$script:failCurrent=$false;$script:failRestore=$true
     # Fault injection tests checkpoints only; this does NOT claim native Docker restore.

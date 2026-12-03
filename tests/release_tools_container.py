@@ -62,12 +62,20 @@ def run(image,output):
         result=subprocess.run(command,capture_output=True,text=True,timeout=240)
         text=result.stdout+result.stderr+negative.stdout+negative.stderr
         secrets=[dsn,info['password'],*[a['password'] for a in accounts.values()]]
+        for private_env in (root/'restore').glob('*.env'):
+            for line in private_env.read_text().splitlines():
+                key,_,value=line.partition('=')
+                if key=='POSTGRES_PASSWORD':secrets.append(value)
+                if key.endswith('_DSN'):
+                    secrets.append(value)
+                    password=conninfo_to_dict(value).get('password')
+                    if password:secrets.append(password)
         assert not any(secret in text for secret in secrets),'Secret leaked in subprocess diagnostics'
         if result.returncode:
             # Show only fixed diagnostics, never the source env or backup.
             safe=result.stdout+result.stderr
             for secret in secrets:safe=safe.replace(secret,'<redacted>')
-            safe=re.sub(r'(?i)password=[^\\s\\r\\n]+','password=<redacted>',safe)
+            safe=re.sub(r'(?i)password=[^\s\r\n]+','password=<redacted>',safe)
             safe=re.sub(r'(?im)^KSU_[A-Z_]*DSN=.*$','DSN=<redacted>',safe)
             raise AssertionError('PowerShell owner-script container test failed; sanitized diagnostics: '+safe[-5000:])
         proof=json.loads((root/'restore/restore.json').read_text())
