@@ -1,0 +1,69 @@
+name: Release 2 site passports and KSU access
+on:
+  pull_request:
+    branches: [fix/release-tooling-stability]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release2-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q server tests
+      - run: node --check release_online/site_passports.js && node --check release_online/app.js && node --check release_online/sync.js
+      - name: Passport contracts, security and accepted feature regressions
+        run: python -m unittest -v tests.test_site_passports tests.test_api tests.test_viewer tests.test_visit_link tests.test_visits tests.test_calendar tests.test_offline_release tests.test_release_tooling tests.test_inventory_plan tests.test_writeoff_pilot
+      - name: Preserve accepted finding drafts, linking and release tooling source
+        run: git diff --exit-code 487574e6e0c547dad915401d9e7779bbe799a372 HEAD -- release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py tools/Invoke-OwnerRelease.ps1 tools/Test-ManagedPostgresBackup.ps1 tools/Invoke-ManagedPostgres.ps1 deploy/release_candidate/bundle.py
+  native-windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native Windows PowerShell 5 parser and actual Git lifecycle
+        shell: powershell
+        env:
+          KSU_TEST_REPORT: ${{ runner.temp }}\release-windows.json
+        run: |
+          foreach ($file in @('tools/Invoke-OwnerRelease.ps1','tools/Invoke-ManagedPostgres.ps1','tools/Test-ManagedPostgresBackup.ps1','tests/windows_release_tooling.Tests.ps1')) {
+              $tokens=$null;$errors=$null
+              [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file),[ref]$tokens,[ref]$errors) | Out-Null
+              if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ };exit 1 }
+          }
+          ./tests/windows_managed_guards.Tests.ps1
+          ./tests/windows_backup_policy.Tests.ps1
+          ./tests/windows_release_tooling.Tests.ps1
+      - name: Exact source exporter on native Windows
+        shell: powershell
+        run: |
+          $sha=(git rev-parse HEAD).Trim()
+          python -m deploy.release_candidate.bundle --profile postgresql --ref $sha --output "$env:RUNNER_TEMP\release-source"
+          if ($LASTEXITCODE -ne 0) { throw 'Source export failed' }
+          python -m deploy.release_candidate.bundle --verify "$env:RUNNER_TEMP\release-source"
+          if ($LASTEXITCODE -ne 0) { throw 'Source verification failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-Windows-Release-Checks
+          path: ${{ runner.temp }}/release-windows.json
+          retention-days: 14

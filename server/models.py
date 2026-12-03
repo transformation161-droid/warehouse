@@ -11,11 +11,24 @@ class Model(BaseModel):
 Text = str
 
 
+class SiteContact(Model):
+    position: str = Field(default='', max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(default='', max_length=80)
+    note: str = Field(default='', max_length=1000)
+
+
 class Site(Model):
     name: str = Field(min_length=1, max_length=120)
     code: str = Field(default='', max_length=120)
     storekeeper: str = Field(default='', max_length=120)
     pm: str = Field(default='', max_length=120)
+    address: str = Field(default='', max_length=1000)
+    storekeeperPhone: str = Field(default='', max_length=80)
+    pmPhone: str = Field(default='', max_length=80)
+    contacts: list[SiteContact] = Field(default_factory=list, max_length=100)
+    comment: str = Field(default='', max_length=8000)
+    isArchived: bool = Field(default=False, strict=True)
 
 
 class Question(Model):

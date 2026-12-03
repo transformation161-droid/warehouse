@@ -141,7 +141,7 @@ def iter_facts(db,actor,q,full=False):
       from decision_records d join entry_metadata e on e.record_id=d.id
       join visible_sites s on s.id=d.site_id
       left join event_metadata event on event.document_id=e.document_id and event.rank=1
-      where '''+active+''' and (?='manager' or exists(select 1 from user_sites us where us.user_id=? and us.site_id=d.site_id))
+      where '''+active+''' and (? in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=? and us.site_id=d.site_id))
       and (?='' or d.site_id=?) order by '''+("coalesce(json_extract(d.data,'$.reportPeriod'),'') desc,e.document_label,d.file_sha,d.sheet,d.source_row,d.id" if q.site else 'd.id')
     decode=json.JSONDecoder(parse_float=Decimal).decode
     with db.connect(actor) as con:
@@ -287,7 +287,7 @@ def aggregate(db,actor,q,all_groups=False):
         year=int(p[:4]);quarter=int(p[-1]);return f'{year if quarter>1 else year-1}-Q{quarter-1 if quarter>1 else 4}'
     latest=max((p for _,p in matrix if p),default=None)
     with db.connect(actor) as con:
-        sites=[{'id':r['id'],'name':json.loads(r['data'])['name']} for r in con.execute("select id,data from records where collection='sites' and (?='manager' or exists(select 1 from user_sites us where us.user_id=? and us.site_id=records.id))",(actor['role'],actor['id'])) if not q.site or r['id']==q.site]
+        sites=[{'id':r['id'],'name':json.loads(r['data'])['name']} for r in con.execute("select id,data from records where collection='sites' and (? in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=? and us.site_id=records.id))",(actor['role'],actor['id'])) if not q.site or r['id']==q.site]
     matrix_sites=[]
     for site in sites:
         bucket=groups['sites'].get(site['id']);current=matrix.get((site['id'],latest));prior=matrix.get((site['id'],previous(latest))) if latest else None

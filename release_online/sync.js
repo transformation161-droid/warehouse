@@ -64,7 +64,7 @@ render=function(){
   const note=document.createElement('div');note.id='sync-status';note.className='sync-status no-print';note.setAttribute('role','status');
   note.innerHTML=isReadOnly()?'Общая база · Только просмотр · разрешённые объекты':pending?`<strong>${sending?'Сохраняем…':'Изменения ещё не подтверждены сервером'}</strong> <button class="btn secondary" data-action="retry-save">Повторить</button><button class="btn secondary" data-action="recover-save">Скачать копию</button><button class="btn secondary" data-action="discard-save">Отменить отправку</button>`:connected?'Общая база · синхронизировано':'Нет связи · редактирование доступно с сохранением запроса для повторной отправки';
   $('.workspace').prepend(note);
-  if(ui.role!=='manager')document.querySelectorAll('[data-action="add-site"],[data-action="edit-site"],[data-action="add-question"],[data-action="add-visit"],[data-action="edit-visit"],[data-action="cancel-visit"],[data-action="change-stage"]').forEach(x=>x.remove());
+  if(ui.role!=='manager')document.querySelectorAll('[data-action="add-question"],[data-action="add-visit"],[data-action="edit-visit"],[data-action="cancel-visit"],[data-action="change-stage"]').forEach(x=>x.remove());
   document.querySelectorAll('[data-action="start-audit"][data-visit]').forEach(x=>{if(db.visits.find(v=>v.id===x.dataset.visit)?.assignedTo!==sessionUser.id)x.remove()});
   document.querySelectorAll('[data-action="finding-detail"]').forEach(x=>{const f=db.findings.find(f=>f.id===x.dataset.id);if(ui.role==='viewer'){if(x.textContent==='Изменить')x.textContent='Просмотр'}else if(ui.role!=='manager'&&f?.createdBy!==sessionUser.id)x.textContent='Просмотр'});
   if(ui.page==='reports'){
@@ -107,7 +107,7 @@ async function mutate(fn,msg){
       const old=new Map(before[collection].map(x=>[x.id,x]));
       for(const record of db[collection]){
         const previous=old.get(record.id);
-        if(!previous||stable(cleanRecord(previous))!==stable(cleanRecord(record)))changes.push({collection,id:record.id,expectedVersion:previous?.version||0,data:cleanRecord(record)});
+        if(!previous||stable(cleanRecord(previous))!==stable(cleanRecord(record)))changes.push({collection,id:record.id,expectedVersion:previous?.version||0,data:collection==='sites'&&previous&&stable({...cleanRecord(previous),isArchived:record.isArchived})===stable(cleanRecord(record))&&previous.isArchived!==record.isArchived?{isArchived:record.isArchived}:cleanRecord(record)});
       }
     }
     db=before;
