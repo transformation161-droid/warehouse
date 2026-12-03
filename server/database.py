@@ -86,7 +86,7 @@ create trigger if not exists site_passport_insert before insert on records when 
 end;
 create trigger if not exists site_passport_update before update on records when new.collection='sites' begin
  select case when new.site_id is not null or
- (json_remove(new.data,'$.isArchived')!=json_remove(old.data,'$.isArchived') and (
+ ((exists(select fullkey,type,atom from json_tree(new.data) where fullkey!='$.isArchived' except select fullkey,type,atom from json_tree(old.data) where fullkey!='$.isArchived') or exists(select fullkey,type,atom from json_tree(old.data) where fullkey!='$.isArchived' except select fullkey,type,atom from json_tree(new.data) where fullkey!='$.isArchived')) and (
  trim(coalesce(json_extract(new.data,'$.name'),''))='' or trim(coalesce(json_extract(new.data,'$.code'),''))='' or
  trim(coalesce(json_extract(new.data,'$.storekeeper'),''))='' or trim(coalesce(json_extract(new.data,'$.pm'),''))=''))
  then raise(abort,'forbidden required passport fields') end;

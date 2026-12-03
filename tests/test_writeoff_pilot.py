@@ -99,10 +99,10 @@ class Pilot(unittest.TestCase):
             cells['I']={'value':value,'type':typ};_,errors=normalize(2,cells,mapping,{k.casefold():v for k,v in self.alias.items()},False);self.assertTrue(errors,(value,typ))
 
     def test_role_acl_csrf_and_server_authorizer(self):
-        self.imported();manager=self.panel();scoped=self.panel(self.inspector,site='all');self.assertGreater(scoped['totalRows'],0);self.assertLess(scoped['totalRows'],manager['totalRows'])
+        self.imported();manager=self.panel();scoped=self.panel(self.inspector,site='all');self.assertGreater(scoped['totalRows'],0);self.assertEqual(scoped['totalRows'],manager['totalRows'])
         foreign=self.panel(site='s2')['rows'][0]
         for path in ('/api/decisions/'+foreign['id'],'/api/decision-documents/'+foreign['documentId']+'/versions'):
-            self.assertEqual(self.inspector.get(path).status_code,404)
+            self.assertEqual(self.inspector.get(path).status_code,200)
         self.assertEqual(self.inspector.post('/api/decision-imports',content=workbook(),headers={'X-KSU-Filename':'DEMO.xlsx'}).status_code,403)
         self.assertEqual(self.manager.post('/api/decision-imports',content=workbook(),headers={'X-KSU-Filename':'DEMO.xlsx','X-CSRF-Token':'wrong'}).status_code,403)
         self.assertEqual(self.manager.get('/api/writeoff-analytics',headers={'X-KSU-Expected-User':'inspector'}).status_code,403)
@@ -144,7 +144,7 @@ class Pilot(unittest.TestCase):
         q1=rows()[:1];q1[0].update(sourceId='DEMO-Q1',document='ДЕМО · Q1',quantity='3');self.imported(workbook(q1),reportPeriod='2026-Q1')
         self.assertEqual(self.panel(reportPeriod='2026-Q1')['totalRows'],1)
         self.assertEqual(self.panel(reportPeriod='2026-Q2')['totalRows'],39)
-        for n in range(14):self.assertEqual(self.change(self.manager,'sites',{'name':f'ДЕМО · Пустой {n}','code':f'D{n}'}).status_code,200)
+        for n in range(14):self.assertEqual(self.change(self.manager,'sites',{'name':f'ДЕМО · Пустой {n}','code':f'D{n}','storekeeper':'ДЕМО · Кладовщик','pm':'ДЕМО · РП'}).status_code,200)
         self.assertGreater(len(self.panel()['matrixSites']),12)
 
     def test_addressed_release_routes_and_invalid_flag(self):

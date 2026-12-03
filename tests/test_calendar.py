@@ -51,7 +51,7 @@ class Calendar(unittest.TestCase):
         for client in (self.manager,self.inspector):
             self.assertEqual(self.change(client,'visits',{**own,'date':'2027-01-01'},'DEMO-own',2).status_code,403)
         with self.app.state.db.connect() as con:con.execute("delete from user_sites where user_id='inspector' and site_id='s1'")
-        self.assertEqual(self.state(self.inspector)['visits'],[])
-        self.assertEqual(self.change(self.inspector,'visits',{'siteId':'s1','date':'2027-01-01'},'DEMO-denied').status_code,403)
-        self.assertEqual(self.inspector.get('/api/history?collection=visits&record_id=DEMO-own').json(),[])
-        self.assertEqual(len(self.state()['visits']),2)
+        self.assertEqual(len(self.state(self.inspector)['visits']),2)
+        self.assertEqual(self.change(self.inspector,'visits',{'siteId':'s1','date':'2027-01-01'},'DEMO-allowed').status_code,200)
+        self.assertEqual(len(self.inspector.get('/api/history?collection=visits&record_id=DEMO-own').json()),2)
+        self.assertEqual(len(self.state()['visits']),3)

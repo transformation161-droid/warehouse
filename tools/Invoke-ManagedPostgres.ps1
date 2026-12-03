@@ -1,7 +1,7 @@
 # Owner-local operations only; private env/CA/source files must never be in a Git checkout.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('bootstrap','template','probe','init-schema','init-production','migrate','verify','preflight','backup','restore')][string]$Operation,
+    [Parameter(Mandatory=$true)][ValidateSet('bootstrap','template','probe','init-schema','init-production','migrate','verify','preflight','backup','restore','upgrade-sites','rollback-sites')][string]$Operation,
     [Parameter(Mandatory=$true)][string]$EnvFile,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [string]$Source='',
@@ -53,6 +53,8 @@ switch ($Operation) {
     bootstrap { }
     template { $operationArgs+=@('--output','/work/result/pilot-template.json') }
     init-schema { }
+    upgrade-sites { $operationArgs+=@('--output','/work/result/site-policy.json') }
+    rollback-sites { $operationArgs+=@('--output','/work/result/site-policy.json') }
     init-production { $operationArgs+=@('--source','/input/source','--output','/work/result/production') }
     migrate { $operationArgs+=@('--source','/input/source','--output','/work/result/migration.json') }
     verify { $operationArgs+=@('--report','/input/source') }

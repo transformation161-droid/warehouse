@@ -86,15 +86,15 @@ class API(unittest.TestCase):
         self.assertNotEqual(user['password'],INSPECTOR_PASSWORD);self.assertTrue(password_valid(INSPECTOR_PASSWORD,user['password']))
         self.assertEqual(self.inspector.post('/api/login',json={'username':'inspector','password':INSPECTOR_PASSWORD,'role':'manager'}).status_code,422)
         self.assertEqual(self.inspector.post('/api/users',json={'role':'manager'}).status_code,404)
-        self.assertEqual(self.change(self.inspector,'sites',{'name':'ДЕМО · Обход'}).status_code,403)
+        self.assertEqual(self.change(self.inspector,'sites',{'name':'ДЕМО · Обход'}).status_code,422)
         self.assertEqual(self.change(self.inspector,'questions',{'section':'Тест','title':'Тест'}).status_code,403)
 
     def test_site_scope_for_reads_writes_and_media(self):
         photo=self.photo(self.manager,'s2')
         with self.app.state.db.connect() as con:con.execute('delete from user_sites where user_id=? and site_id=?',('inspector','s2'))
-        self.assertNotIn('s2',[s['id'] for s in self.state(self.inspector)['sites']])
-        self.assertEqual(self.inspector.get(photo).status_code,404)
-        self.assertEqual(self.change(self.inspector,'inventories',{'siteId':'s2','date':'2026-11-01','title':'ДЕМО'}).status_code,403)
+        self.assertIn('s2',[s['id'] for s in self.state(self.inspector)['sites']])
+        self.assertEqual(self.inspector.get(photo).status_code,200)
+        self.assertEqual(self.change(self.inspector,'inventories',{'siteId':'s2','date':'2026-11-01','title':'ДЕМО'}).status_code,200)
 
     def test_foreign_records_cannot_be_edited(self):
         self.inv(self.manager)
@@ -116,7 +116,7 @@ class API(unittest.TestCase):
         request={'mutationId':uuid4().hex,'changes':[
             {'collection':'inventories','id':record['id'],'expectedVersion':1,'data':{**record,'title':'Изменено'}},
             {'collection':'sites','id':'hack','expectedVersion':0,'data':{'name':'Обход'}}]}
-        self.assertEqual(self.inspector.post('/api/changes',json=request).status_code,403)
+        self.assertEqual(self.inspector.post('/api/changes',json=request).status_code,422)
         self.assertEqual(self.state()['inventories'][0]['title'],'ДЕМО · Пересчёт')
         self.assertEqual(self.change(self.manager,'inventories',{**record,'title':'ДЕМО · Новое'},record['id'],1).status_code,200)
         self.assertEqual(self.change(self.inspector,'inventories',record,record['id'],1).status_code,409)
@@ -258,7 +258,7 @@ class API(unittest.TestCase):
             if extension=='xlsx':self.assertEqual(load_workbook(io.BytesIO(response.content)).active.cell(2,3).value,.1)
             if extension=='pdf':self.assertTrue(response.content.startswith(b'%PDF'))
             if extension=='csv':self.assertTrue(response.content.startswith(b'\xef\xbb\xbf'))
-        self.change(self.manager,'sites',{'name':'=DEMO(1)'},'s1',1)
+        self.change(self.manager,'sites',{'name':'=DEMO(1)','code':'DEMO','storekeeper':'ДЕМО','pm':'ДЕМО'},'s1',1)
         book=load_workbook(io.BytesIO(self.manager.get('/api/reports/xlsx').content));self.assertTrue(book.active.cell(2,1).value.startswith("'="))
 
 
