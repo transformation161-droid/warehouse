@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ def run(image,output):
     output=Path(output);output.parent.mkdir(parents=True,exist_ok=True)
     with pilot() as (app,accounts,pg),tempfile.TemporaryDirectory(prefix='ksu-release-private-config-') as folder:
         root=Path(folder);root.chmod(0o755)  # Only synthetic config; CA is public, env remains 0600.
-        shutil.copyfile(pg['pki']/'cert.pem',root/'cert.pem')
+        shutil.copyfile(pg['pki']/'cert.pem',root/'cert.pem');(root/'cert.pem').chmod(0o644)
         info=conninfo_to_dict(pg['source']['backup'])
         info.update(host='localhost',port='5432',sslrootcert='/config/cert.pem')
         dsn=make_conninfo(**info)
@@ -63,8 +64,11 @@ def run(image,output):
         assert not any(secret in text for secret in secrets),'Secret leaked in subprocess diagnostics'
         if result.returncode:
             # Show only fixed diagnostics, never the source env or backup.
-            codes=[line for line in text.splitlines() if 'PG_TEMP_' in line or 'operation refused:' in line]
-            raise AssertionError('PowerShell owner-script container test failed; '+str(codes))
+            safe=result.stdout+result.stderr
+            for secret in secrets:safe=safe.replace(secret,'<redacted>')
+            safe=re.sub(r'(?i)password=[^\\s\\r\\n]+','password=<redacted>',safe)
+            safe=re.sub(r'(?im)^KSU_[A-Z_]*DSN=.*$','DSN=<redacted>',safe)
+            raise AssertionError('PowerShell owner-script container test failed; sanitized diagnostics: '+safe[-5000:])
         proof=json.loads((root/'restore/restore.json').read_text())
         assert proof['verified'] and proof['sessions_revoked']
         assert proof['tables']==before and len(proof['tables'])==16
