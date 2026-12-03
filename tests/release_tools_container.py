@@ -86,6 +86,7 @@ def run(image,output):
             assert fingerprints(con,True)==before
         manifest=root/'manifest.json'
         with zipfile.ZipFile(root/'backup/backup.ksubackup') as archive:manifest.write_bytes(archive.read('manifest.json'))
+        manifest.chmod(0o644)  # Synthetic table fingerprints only; readable in the read-only input mount.
         verify=['pwsh','-NoProfile','-File','tests/release_backup_container.ps1','-SourceContainer',pg['network']+'-source',
                 '-EnvFile',str(env),'-Image',image,'-VerifyOnly','-VerifyReport',str(manifest)]
         current=subprocess.run([*verify,'-VerifyOutput',str(root/'current-check')],capture_output=True,text=True,timeout=90)

@@ -18,5 +18,11 @@ if ($VerifyOnly) {
 }
 & (Join-Path $PSScriptRoot '../tools/Invoke-ManagedPostgres.ps1') -Operation backup -Role backup -EnvFile $EnvFile -OutputDirectory $BackupOutput -Image $Image
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic backup script failed' }
+# Linux bind mounts retain host UID/mode, unlike Windows Docker file sharing.
+# This is a synthetic file under an owner-only (0700) parent, mounted read-only.
+if ($env:OS -ne 'Windows_NT') {
+    & chmod 644 -- (Join-Path $BackupOutput 'backup.ksubackup')
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic fixture input permission setup failed' }
+}
 & (Join-Path $PSScriptRoot '../tools/Test-ManagedPostgresBackup.ps1') -Backup (Join-Path $BackupOutput 'backup.ksubackup') -OutputDirectory $RestoreOutput -Image $Image
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic restore script failed' }
