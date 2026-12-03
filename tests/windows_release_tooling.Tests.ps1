@@ -7,7 +7,14 @@ $oldGlobal=$env:GIT_CONFIG_GLOBAL;$oldSystem=$env:GIT_CONFIG_NOSYSTEM
 $checks=New-Object 'System.Collections.Generic.List[string]'
 function Passed($Name) { $checks.Add($Name);Write-Host "PASS: $Name" }
 function Assert($Value,$Message) { if (-not $Value) { throw $Message } }
-function Refused($Call) { $failed=$false;try { & $Call } catch { $failed=$true };Assert $failed 'Unsafe operation was accepted' }
+function Refused($Call,$Code='') {
+    $failed=$false
+    try { & $Call } catch {
+        if ($Code -and $_.Exception.Message -notmatch $Code) { throw }
+        $failed=$true
+    }
+    Assert $failed 'Unsafe operation was accepted'
+}
 function GitText($Repo,[string[]]$Arguments) { (Invoke-ReleaseGit $Repo $Arguments).Text.Trim() }
 function WriteUtf8($Path,$Value) { [IO.File]::WriteAllText($Path,$Value,(New-Object Text.UTF8Encoding($false))) }
 function SourceFixture($Directory,$Sha,$Text) {
@@ -74,8 +81,9 @@ try {
     $s=New-ReleaseState $b $base $a 'off' $repo 'https://synthetic.invalid' $envFile
     Export-ReleaseTree $repo $base (Join-Path $work 'before') $a
     # Fail an actual native Git commit, then repair only the hook.
-    $hook=Join-Path $repo '.git/hooks/pre-commit';WriteUtf8 $hook "#!/bin/sh`necho SECRET_SENTINEL >&2`nexit 1`n"
-    Refused { Prepare-ReleaseDelivery $work $s }
+    $hook=Join-Path $repo '.git/hooks/pre-commit';WriteUtf8 $hook "#!/bin/sh`necho hit > ../hook-fired.txt`necho SECRET_SENTINEL >&2`nexit 1`n"
+    Refused { Prepare-ReleaseDelivery $work $s } 'NATIVE_FAILED'
+    Assert (Test-Path (Join-Path $work 'hook-fired.txt')) 'Git hook was not actually executed'
     Remove-Item -LiteralPath $hook
     Prepare-ReleaseDelivery $work $s
     Test-ReleaseSource (Join-Path $work ('commit-'+$s.commit)) $b | Out-Null
@@ -106,7 +114,7 @@ try {
         }
     }
     function Get-ReleaseHealth($Address) { [pscustomobject]@{status='ok';backend='postgresql';build=$s.oldBuild;offline='off'} }
-    Refused { Publish-Release $work $s }
+    Refused { Publish-Release $work $s } 'BACKUP_PACKAGE_INVALID'
     Assert ((GitText $repo @('rev-parse','origin/master')) -ceq $base) 'Publish occurred without backup'
     Passed 'publish_refuses_unconfirmed_backup_before_git_push'
     Refused { Backup-Release $work $s }
@@ -117,14 +125,14 @@ try {
     Assert ($script:dumpCalls -eq 1 -and $script:restoreCalls -eq 2) 'Resume repeated a completed dump/restore'
     Passed 'checkpoint_fault_injection_reuses_dump_and_successful_restore'
     $date=$s.backupStartedAt;$s.backupStartedAt=[DateTimeOffset]::UtcNow.AddMinutes(-61).ToString('o')
-    Refused { Publish-Release $work $s };$s.backupStartedAt=$date
+    Refused { Publish-Release $work $s } 'BACKUP_STALE';$s.backupStartedAt=$date
     Passed 'publish_refuses_stale_backup'
     $proof=Get-Content -Raw $s.proofPath
     [IO.File]::AppendAllText($s.proofPath,' ')
-    Refused { Assert-ReleaseBackup $s };WriteUtf8 $s.proofPath $proof
+    Refused { Assert-ReleaseBackup $s } 'RESTORE_PROOF_CHANGED';WriteUtf8 $s.proofPath $proof
     # Restore original bytes exactly; ReadAllText and UTF8 are deterministic for this fixture.
     $s.proofHash=(Get-FileHash -Algorithm SHA256 $s.proofPath).Hash.ToLowerInvariant()
-    $savedHash=$s.backupHash;$s.backupHash='f'*64;Refused { Assert-ReleaseBackup $s };$s.backupHash=$savedHash
+    $savedHash=$s.backupHash;$s.backupHash='f'*64;Refused { Assert-ReleaseBackup $s } 'BACKUP_CHANGED';$s.backupHash=$savedHash
     Passed 'publish_refuses_changed_backup_or_restore_proof'
     Publish-Release $work $s
     Assert ((GitText $repo @('rev-parse','origin/master')) -ceq $s.commit) 'Local bare remote not updated'

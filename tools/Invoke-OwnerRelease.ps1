@@ -66,7 +66,12 @@ function New-PrivateReleaseDirectory($Path) {
 function Save-ReleaseState($Root,$State) {
     $file=Join-Path $Root 'release-state.json';$temporary=$file+'.'+[Guid]::NewGuid().ToString('N')
     [IO.File]::WriteAllText($temporary,($State | ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding($false)))
-    if (Test-Path -LiteralPath $file) { [IO.File]::Replace($temporary,$file,$null) } else { [IO.File]::Move($temporary,$file) }
+    if (Test-Path -LiteralPath $file) {
+        # Windows PowerShell 5 coerces $null string parameters to an empty path.
+        $previous=$file+'.previous-'+[Guid]::NewGuid().ToString('N')
+        [IO.File]::Replace($temporary,$file,$previous)
+        [IO.File]::Delete($previous)
+    } else { [IO.File]::Move($temporary,$file) }
 }
 function Read-ReleaseState($Root) {
     Test-PrivateReleasePath $Root
@@ -366,13 +371,13 @@ try {
         Assert-ReleaseRemote $Repository
         Set-ReleaseAuthor $Repository
         if ((Invoke-ReleaseNative 'docker' @('info','--format','{{.OSType}}')).Text.Trim() -ne 'linux') { Fail-Release 'DOCKER_LINUX_REQUIRED' }
+        $saved=if (Test-Path -LiteralPath $statePath) { Read-ReleaseState $WorkDirectory } else { $null }
+        if ($saved -and ($saved.sha -cne $ExpectedSha -or $saved.oldBuild -cne $ExpectedProductionSha -or $saved.repository -cne $Repository -or $saved.origin -cne $Origin)) { Fail-Release 'STATE_OTHER_RELEASE' }
+        $BackupEnv=Get-ReleaseEnv $BackupEnv $(if($saved){$saved.backupEnv}else{''}) $preferences
         if ((Invoke-ReleaseNative 'docker' @('image','inspect',$PgImage) -AllowFailure).Code -ne 0) {
             Write-Host 'Loading the approved pinned PG17 image before preparing code...'
             Invoke-ReleaseNative 'docker' @('pull',$PgImage) | Out-Null
         }
-        $saved=if (Test-Path -LiteralPath $statePath) { Read-ReleaseState $WorkDirectory } else { $null }
-        if ($saved -and ($saved.sha -cne $ExpectedSha -or $saved.oldBuild -cne $ExpectedProductionSha -or $saved.repository -cne $Repository -or $saved.origin -cne $Origin)) { Fail-Release 'STATE_OTHER_RELEASE' }
-        $BackupEnv=Get-ReleaseEnv $BackupEnv $(if($saved){$saved.backupEnv}else{''}) $preferences
         if (-not $saved) {
             $health=Get-ReleaseHealth $Origin
             if ($health.build -cne $ExpectedProductionSha) { Fail-Release 'PRODUCTION_SHA_NOT_APPROVED' }

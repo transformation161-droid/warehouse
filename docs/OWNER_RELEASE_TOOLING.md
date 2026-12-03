@@ -80,3 +80,15 @@ Restore client получает `TMPDIR=/work` и `KSU_PG_RESTORE_DIR=/work`, р
 Windows job выполняет настоящий Windows PowerShell 5 и Git с изолированной тестовой global-конфигурацией: autocrlf=true, LF/CRLF/binary, author missing/present, реальная ошибка Git hook и повтор, загрузка checkpoint из файла, обычный push/revert в **локальный bare Git**. Возобновление dump/restore там проверяется явно обозначенной fault injection, не выдаётся за Docker restore.
 
 Linux job запускает настоящие PowerShell-скрипты и защищённые Docker/PG17: воспроизведение temp-ошибки, dump, отдельный restore и 16 fingerprints. Только backup test-client направляется в сеть disposable source-container; реальная Amvera недоступна/не используется. Это **не native Windows Docker Desktop** и не промышленное внедрение. Отдельно проверяются Python safe diagnostics и сохранение байтов бизнес-кода/UI/SQL. Полную повторную пользовательскую приёмку инструменты не назначают.
+
+## Аудит остальных read-only сценариев
+
+Проверка исходников (не отдельная runtime-приёмка этих исторических инструментов):
+- Invoke-ManagedPostgres.ps1 уже задавал TMPDIR=/work и приватный work volume; сохранено.
+- Prepare-OwnerRelease.ps1, New-Offline-Backup.ps1, Invoke-OwnerBackup.ps1, Prepare-Offline-Staging.ps1: read-only клиенты/приложения имеют отдельный writable /tmp tmpfs.
+- Start-Writeoff-Preview.ps1 и tests/writeoff_demo_container.py: writable /tmp tmpfs 2GiB, без изменений.
+- Test-InventoryMigration.ps1 запускает SQL-checker без временных файлов (только validate_schema/SQL); PG native dump/restore там не вызываются.
+- Restore-Postgres.ps1 использует writable root; это прежний локальный сценарий, не причина текущего read-only дефекта.
+- Контейнерные managed/production acceptance helpers уже задают /tmp tmpfs. Здесь фактически исполнен новый независимый restore через исправленный owner-script, остальные перечисленные пути не заявляются повторно пройденными.
+
+Исторический тест transport-preservation сравнивал UI с PR38; принятые PR41/46/48/49 закономерно отличаются. В новом CI эту устаревшую проверку заменяет побайтная проверка всего business/UI/SQL/runtime/config против актуального production 1f484d. Остальные транспортные security-тесты сохраняются.
