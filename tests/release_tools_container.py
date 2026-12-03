@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -75,8 +76,30 @@ def run(image,output):
         with psycopg.connect(pg['source']['admin']) as con:
             con.execute('set transaction isolation level repeatable read read only')
             assert fingerprints(con,True)==before
+        manifest=root/'manifest.json'
+        with zipfile.ZipFile(root/'backup/backup.ksubackup') as archive:manifest.write_bytes(archive.read('manifest.json'))
+        verify=['pwsh','-NoProfile','-File','tests/release_backup_container.ps1','-SourceContainer',pg['network']+'-source',
+                '-EnvFile',str(env),'-Image',image,'-VerifyOnly','-VerifyReport',str(manifest)]
+        current=subprocess.run([*verify,'-VerifyOutput',str(root/'current-check')],capture_output=True,text=True,timeout=90)
+        assert current.returncode==0,'Read-only current-backup check failed on unchanged synthetic PG'
+        with TestClient(app,headers={'Origin':'http://testserver'}) as client:
+            response=client.post('/api/login',json={'username':'manager','password':accounts['manager']['password']})
+            assert response.status_code==200
+            client.headers['X-CSRF-Token']=response.json()['csrf']
+            written=client.post('/api/changes',json={'mutationId':uuid4().hex,'changes':[{
+                'collection':'findings','id':'synthetic-after-backup','expectedVersion':0,
+                'data':{'siteId':'s1','title':'DEMO write after verified backup'}}]})
+            assert written.status_code==200
+        with psycopg.connect(pg['source']['admin']) as con:
+            con.execute('set transaction isolation level repeatable read read only');after_write=fingerprints(con,True)
+        changed=subprocess.run([*verify,'-VerifyOutput',str(root/'changed-check')],capture_output=True,text=True,timeout=90)
+        assert changed.returncode!=0 and 'PG_BACKUP_NOT_CURRENT' in changed.stdout+changed.stderr
+        with psycopg.connect(pg['source']['admin']) as con:
+            con.execute('set transaction isolation level repeatable read read only');assert fingerprints(con,True)==after_write
+        combined=current.stdout+current.stderr+changed.stdout+changed.stderr
+        assert not any(secret in combined for secret in secrets),'Secret leaked in verification diagnostics'
         report={'pg17_backup_and_independent_restore':True,'actual_powershell_scripts':True,'all_16_fingerprints_match':True,
-                'source_unchanged':True,'readonly_temp_failure_reproduced':True,'safe_diagnostic_verified':True,
+                'source_unchanged_by_backup_restore':True,'detects_writes_after_backup':True,'readonly_temp_failure_reproduced':True,'safe_diagnostic_verified':True,
                 'secrets_in_logs':False,'native_windows_docker_tested':False,
                 'test_network_adapter':'backup client shares only disposable source-container network',
                 'restore_network':'independent new local PG17 container, no published ports',

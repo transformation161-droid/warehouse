@@ -115,6 +115,17 @@ def migrate(source,dsn,output):
 
 def verify_report(dsn,path):
     transport(dsn);report=json.loads(Path(path).read_text())
+    if report.get('format')=='ksu-pg-backup-v1':
+        if report.get('schema_version')!=4 or report.get('sessions_revoked') is not True or set(report.get('tables',{}))!=set(TABLES):
+            raise ValueError('Complete backup manifest required')
+        preflight(dsn,'backup')
+        with connect(dsn,connect_timeout=10) as con:
+            con.execute('set transaction isolation level repeatable read read only')
+            validate_schema(con)
+            if fingerprints(con,True)!=report['tables']:
+                raise BackupError('Business data changed after the verified snapshot; create a fresh backup and independent restore.',
+                                  'PG_BACKUP_NOT_CURRENT')
+        return {'verified':True,'current_backup':True,'business_tables':len(TABLES)}
     fresh=report.get('format')=='ksu-production-initialization-v1' and report.get('initialized') is True
     if not (fresh or report.get('source_unchanged')) or not report.get('sessions_revoked') or set(report.get('tables',{}))!=set(TABLES):raise ValueError('Complete private setup/migration report required')
     with connect(dsn,connect_timeout=10) as con:

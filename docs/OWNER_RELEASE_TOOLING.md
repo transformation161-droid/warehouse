@@ -38,7 +38,7 @@ docker pull postgres:17-bookworm@sha256:839fbb5a4942a7758dd93e18b42ea5649807491a
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\owner-tools\Invoke-OwnerRelease.ps1 -Action Publish -WritesPaused -ConfirmDeployment
 ```
 
-Это единственное действие, отправляющее новый код в существующий Git Amvera master. Перед push заново проверяются remote/master и текущий production, manifest/commit, hash/restore/context backup и возраст копии: **не более 60 минут от начала создания**. Истёкшая копия, изменённый env/backup/proof, неполное восстановление или чужой commit не дают разрешения. Копия онлайн согласована, но не гарантирует отсутствия записей после snapshot: `-WritesPaused` подтверждает организационную паузу, скрипт не выдаёт её за серверный maintenance lock. Если работа возобновлялась, обязателен новый Backup с `-RefreshBackup -WritesPaused`.
+Это единственное действие, отправляющее новый код в существующий Git Amvera master. Перед push заново проверяются remote/master и текущий production, manifest/commit, hash/restore/context backup. Через существующее read-only действие verify также сравниваются текущие fingerprints всех 16 таблиц с manifest проверенной копии. Любые записи после snapshot дают PG_BACKUP_NOT_CURRENT и требуют новой копии/restore, без повторения подготовки кода. Проверяется и возраст копии: **не более 60 минут от начала создания**. Истёкшая копия, изменённый env/backup/proof, неполное восстановление или чужой commit не дают разрешения. Копия онлайн согласована, но не гарантирует отсутствия записей после snapshot: `-WritesPaused` подтверждает организационную паузу, скрипт не выдаёт её за серверный maintenance lock. Если работа возобновлялась, обязателен новый Backup с `-RefreshBackup -WritesPaused`.
 
 Publish сообщает об отправке кода, не о подтверждённом старте. В существующей Amvera открыть последнюю сборку/запуск и дождаться успеха. После успешной сборки выполнить read-only smoke:
 
@@ -86,13 +86,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\owner-tools\Invoke-Own
 
 Restore client получает `TMPDIR=/work` и `KSU_PG_RESTORE_DIR=/work`, работает non-root с read-only root, CPU/RAM limits, cap-drop ALL/no-new-privileges; writable только приватные volumes. Не публикуются порты. На Windows остаются owner-only ACL; для CI PowerShell/Linux эквивалент — mode0700. При ошибке останавливается только созданный локальный PG, volumes остаются для диагностики.
 
-Безопасные коды: PG_TEMP_UNAVAILABLE (errno + указание TMPDIR), PG_TOOL_UNAVAILABLE, PG_TOOL_DISK_FULL/TLS/AUTH/PERMISSION/CONNECT/EXIT. Нативный stderr классифицируется, но не печатается; общий CLI выводит тип/errno, не непроверенный текст исключения. Driver показывает действие/этап и код, сохраняя состояние. Пароли, DSN, dump и stderr с данными не публикуются в CI/чат.
+Безопасные коды: PG_TEMP_UNAVAILABLE (errno + указание TMPDIR), PG_TOOL_UNAVAILABLE, PG_TOOL_DISK_FULL/TLS/AUTH/PERMISSION/CONNECT/EXIT; PG_BACKUP_NOT_CURRENT — данные изменились после snapshot. Нативный stderr классифицируется, но не печатается; общий CLI выводит тип/errno, не непроверенный текст исключения. Driver показывает действие/этап и код, сохраняя состояние. Пароли, DSN, dump и stderr с данными не публикуются в CI/чат.
 
 ## Границы автоматической приёмки
 
 Windows job выполняет настоящий Windows PowerShell 5 и Git с изолированной тестовой global-конфигурацией: autocrlf=true, LF/CRLF/binary, author missing/present, реальная ошибка Git hook и повтор, загрузка checkpoint из файла, обычный push/revert в **локальный bare Git**. Возобновление dump/restore там проверяется явно обозначенной fault injection, не выдаётся за Docker restore.
 
-Linux job запускает настоящие PowerShell-скрипты и защищённые Docker/PG17: воспроизведение temp-ошибки, dump, отдельный restore и 16 fingerprints. Только backup test-client направляется в сеть disposable source-container; реальная Amvera недоступна/не используется. Это **не native Windows Docker Desktop** и не промышленное внедрение. Отдельно проверяются Python safe diagnostics и сохранение байтов бизнес-кода/UI/SQL. Полную повторную пользовательскую приёмку инструменты не назначают.
+Linux job запускает настоящие PowerShell-скрипты и защищённые Docker/PG17: воспроизведение temp-ошибки, dump, отдельный restore и 16 fingerprints; реальная новая запись после backup блокирует read-only проверку актуальности. Только backup test-client направляется в сеть disposable source-container; реальная Amvera недоступна/не используется. Это **не native Windows Docker Desktop** и не промышленное внедрение. Отдельно проверяются Python safe diagnostics и сохранение байтов бизнес-кода/UI/SQL. Полную повторную пользовательскую приёмку инструменты не назначают.
 
 ## Аудит остальных read-only сценариев
 

@@ -99,11 +99,15 @@ try {
     Assert ((Get-ReleaseEnv '' '' $preferences) -ceq $envFile) 'Backup env hint not reused'
     Passed 'previous_backup_env_path_reused_without_reading_or_printing_secret'
 
-    $script:dumpCalls=0;$script:restoreCalls=0;$script:failRestore=$true
+    $script:dumpCalls=0;$script:restoreCalls=0;$script:verifyCalls=0;$script:failCurrent=$false;$script:failRestore=$true
     # Fault injection tests checkpoints only; this does NOT claim native Docker restore.
     function Invoke-ReleaseOwnerTool($Tool,[string[]]$Arguments) {
         $outIndex=[Array]::IndexOf($Arguments,'-OutputDirectory');$out=$Arguments[$outIndex+1]
-        if ($Tool -eq 'Invoke-ManagedPostgres.ps1') {
+        if ($Tool -eq 'Invoke-ManagedPostgres.ps1' -and $Arguments -contains 'verify') {
+            $script:verifyCalls++
+            if ($script:failCurrent) { Fail-Release 'PG_BACKUP_NOT_CURRENT' }
+            return
+        } elseif ($Tool -eq 'Invoke-ManagedPostgres.ps1') {
             $script:dumpCalls++;BackupFixture (Join-Path $out 'backup.ksubackup')
         } else {
             $script:restoreCalls++
@@ -132,6 +136,10 @@ try {
     $s.proofHash=(Get-FileHash -Algorithm SHA256 $s.proofPath).Hash.ToLowerInvariant()
     $savedHash=$s.backupHash;$s.backupHash='f'*64;Refused { Assert-ReleaseBackup $s } 'BACKUP_CHANGED';$s.backupHash=$savedHash
     Passed 'publish_refuses_changed_backup_or_restore_proof'
+    $script:failCurrent=$true
+    Refused { Publish-Release $work $s } 'PG_BACKUP_NOT_CURRENT'
+    $script:failCurrent=$false
+    Passed 'publish_refuses_changed_database_checkpoint_injection'
     Publish-Release $work $s
     Assert ((GitText $repo @('rev-parse','origin/master')) -ceq $s.commit) 'Local bare remote not updated'
     # Acknowledging a previously successful push must not repeat/refresh DB stages.

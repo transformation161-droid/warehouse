@@ -29,7 +29,7 @@ function Invoke-ReleaseNative($Program,[string[]]$Arguments,[switch]$AllowFailur
     $text=($output | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
     if ($code -ne 0 -and -not $AllowFailure) {
         $reason='NATIVE_FAILED'
-        if ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
+        if ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
         elseif ($text -match 'Author identity unknown') { $reason='GIT_AUTHOR_MISSING' }
         elseif ($text -match 'index.lock') { $reason='GIT_INDEX_LOCK' }
         Fail-Release "$reason exit=$code"
@@ -303,8 +303,20 @@ function New-ReleaseState($Sha,$Before,$OldBuild,$Offline,$Repo,$Address,$EnvFil
     [pscustomobject]@{format='ksu-owner-release-v1';sha=$Sha;before=$Before;oldBuild=$OldBuild;offline=$Offline;
         repository=$Repo;origin=$Address;backupEnv=$EnvFile;image=('ksu-owner-release:'+$Sha.Substring(0,12));
         imageId='';commit='';backupPath='';backupHash='';backupStartedAt='';backupEnvHash='';
-        proofPath='';proofHash='';verifiedAt='';published='';rollback='';rollbackBackup='';rollbackBackupStartedAt='';stage='preflight';lastError=''}
+        proofPath='';proofHash='';verifiedAt='';published='';rollback='';rollbackBackup='';rollbackBackupStartedAt='';currentCheckedAt='';stage='preflight';lastError=''}
 }
+function Assert-ReleaseBackupCurrent($Root,$s) {
+    $s.stage='current-backup';Save-ReleaseState $Root $s
+    Assert-ReleaseBackup $s
+    $package=Get-ReleaseBackupPackage $s.backupPath
+    $report=Join-Path $Root ('backup-manifest-'+[Guid]::NewGuid().ToString('N')+'.json')
+    [IO.File]::WriteAllText($report,($package.Manifest | ConvertTo-Json -Depth 6),(New-Object Text.UTF8Encoding($false)))
+    $output=Join-Path $Root ('current-check-'+[Guid]::NewGuid().ToString('N'))
+    Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','verify','-Role','backup','-EnvFile',$s.backupEnv,'-Source',$report,'-OutputDirectory',$output,'-Image',$s.imageId)
+    Assert-ReleaseBackup $s
+    $s.currentCheckedAt=[DateTimeOffset]::UtcNow.ToString('o');Save-ReleaseState $Root $s
+}
+
 function Publish-Release($Root,$s) {
     $s.stage='publish';Save-ReleaseState $Root $s
     $delivery=Join-Path $Root 'delivery'
@@ -320,7 +332,7 @@ function Publish-Release($Root,$s) {
     $h=Get-ReleaseHealth $s.origin
     if ($h.build -cne $s.oldBuild -or $h.offline -ne $s.offline) { Fail-Release 'PRODUCTION_CHANGED' }
     # Recheck freshness/checksums at the last possible point, after network checks.
-    Assert-ReleaseBackup $s
+    Assert-ReleaseBackupCurrent $Root $s
     Invoke-ReleaseGit $delivery @('push','origin',($s.commit+':refs/heads/master')) | Out-Null
     $s.published=$s.commit;Save-ReleaseState $Root $s
 }

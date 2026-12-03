@@ -1,7 +1,5 @@
 name: Release tooling stability
 on:
-  push:
-    branches: [fix/release-tooling-stability]
   pull_request:
     branches: [feat/issue45-link-existing-inspection]
   workflow_dispatch:
