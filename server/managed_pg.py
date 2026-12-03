@@ -15,7 +15,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from .backup_job import atomic_json
 from .pg_admin import TABLES,fingerprints,initialize,migrate_sqlite
-from .pg_backup import backup_database,restore_database,validate_schema
+from .pg_backup import backup_database,restore_database,validate_schema,BackupError
 from .pg_transport import validate_transport,connect,session_transport
 from .release_schema import checksum,prepare_sqlite
 
@@ -115,6 +115,17 @@ def migrate(source,dsn,output):
 
 def verify_report(dsn,path):
     transport(dsn);report=json.loads(Path(path).read_text())
+    if report.get('format')=='ksu-pg-backup-v1':
+        if report.get('schema_version')!=4 or report.get('sessions_revoked') is not True or set(report.get('tables',{}))!=set(TABLES):
+            raise ValueError('Complete backup manifest required')
+        preflight(dsn,'backup')
+        with connect(dsn,connect_timeout=10) as con:
+            con.execute('set transaction isolation level repeatable read read only')
+            validate_schema(con)
+            if fingerprints(con,True)!=report['tables']:
+                raise BackupError('Business data changed after the verified snapshot; create a fresh backup and independent restore.',
+                                  'PG_BACKUP_NOT_CURRENT')
+        return {'verified':True,'current_backup':True,'business_tables':len(TABLES)}
     fresh=report.get('format')=='ksu-production-initialization-v1' and report.get('initialized') is True
     if not (fresh or report.get('source_unchanged')) or not report.get('sessions_revoked') or set(report.get('tables',{}))!=set(TABLES):raise ValueError('Complete private setup/migration report required')
     with connect(dsn,connect_timeout=10) as con:
@@ -160,7 +171,14 @@ def main():
             if args.output:atomic_json(Path(args.output),result,exclusive=True)
             result={k:v for k,v in result.items() if k!='tables'}
         print(json.dumps(result))
-    except Exception as error:raise SystemExit('Managed PostgreSQL operation refused: '+type(error).__name__+'. Inspect private inputs/target; no automatic retry or overwrite.')
+    except BackupError as error:
+        raise SystemExit('Managed PostgreSQL operation refused: '+error.code+'. '+str(error)) from None
+    except Exception as error:
+        # Untrusted exceptions may embed DSNs, arguments, or backup content.
+        number=getattr(error,'errno',None)
+        diagnostic=type(error).__name__+(' errno='+str(number) if isinstance(number,int) else '')
+        raise SystemExit('Managed PostgreSQL operation refused: '+diagnostic+
+                         '. Inspect private inputs/target; no automatic retry or overwrite.') from None
 
 
 if __name__=='__main__':main()

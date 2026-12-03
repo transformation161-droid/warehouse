@@ -1,3 +1,7 @@
+# Исторические команды PR46
+
+Для следующих плановых выпусков использовать [OWNER_RELEASE_TOOLING.md](OWNER_RELEASE_TOOLING.md) и Invoke-OwnerRelease.ps1: per-command LF, локальный author preflight, durable состояние, TMPDIR и свежая проверенная копия перед push. Ниже сохранена история предыдущего выпуска; старые блоки не являются текущей пошаговой инструкцией.
+
 # PR46 — команды владельцу
 
 Порядок/условия: [RELEASE_GO_NO_GO.md](RELEASE_GO_NO_GO.md).

@@ -16,7 +16,22 @@ from .pg_admin import fingerprints, grant_runtime, grant_backup, TABLES, LEGACY_
 from .pg_transport import validate_transport,connect,LIBPQ_ENV
 
 
-class BackupError(Exception):pass
+class BackupError(Exception):
+    """Only fixed diagnostic codes/messages, never native stderr or connection strings."""
+    def __init__(self, message, code='PG_BACKUP_FAILED'):
+        self.code = code
+        super().__init__(message)
+
+
+def temporary_log():
+    try:
+        # TMPDIR must be a writable private volume under --read-only. Explicit dir
+        # prevents silently falling back to another filesystem after a bad setting.
+        return tempfile.TemporaryFile(dir=os.getenv('TMPDIR') or tempfile.gettempdir())
+    except OSError as error:
+        raise BackupError('Temporary log unavailable (errno='+str(error.errno)+
+            '); set TMPDIR to a writable private mounted directory.', 'PG_TEMP_UNAVAILABLE') from None
+
 
 
 def tool_environment(dsn):
@@ -37,8 +52,12 @@ def checksum(path):
 
 def run_tool(name,args,dsn,output=None,maximum=None):
     command=[os.getenv('KSU_'+name.upper()+'_BIN',name),*args]
-    with tempfile.TemporaryFile() as log:
-        process=subprocess.Popen(command,env=tool_environment(dsn),stdout=log,stderr=log)
+    with temporary_log() as log:
+        try:
+            process=subprocess.Popen(command,env=tool_environment(dsn),stdout=log,stderr=log)
+        except OSError as error:
+            raise BackupError('PostgreSQL executable unavailable (errno='+str(error.errno)+
+                '); verify the approved image contains PG17 tools.', 'PG_TOOL_UNAVAILABLE') from None
         deadline=time.monotonic()+int(os.getenv('KSU_PG_BACKUP_TIMEOUT','600'))
         try:
             while process.poll() is None:
@@ -46,7 +65,17 @@ def run_tool(name,args,dsn,output=None,maximum=None):
                 if output and Path(output).exists() and maximum and Path(output).stat().st_size>maximum:raise BackupError('Backup exceeds the configured byte cap')
                 if output and shutil.disk_usage(Path(output).parent).free<64*1024*1024:raise BackupError('Insufficient backup disk space')
                 time.sleep(.1)
-            if process.returncode:raise BackupError(name+' failed; inspect private administrator diagnostics')
+            if process.returncode:
+                log.seek(0)
+                diagnostic=log.read(32768).lower()
+                code='PG_TOOL_EXIT'
+                for marker,value in ((b'no space left','PG_TOOL_DISK_FULL'),
+                                     (b'certificate','PG_TOOL_TLS'),(b'authentication failed','PG_TOOL_AUTH'),
+                                     (b'permission denied','PG_TOOL_PERMISSION'),(b'could not connect','PG_TOOL_CONNECT')):
+                    if marker in diagnostic:code=value;break
+                # Classify stderr, but never print it: pg tools may quote data/DSNs.
+                raise BackupError('PostgreSQL tool failed (exit='+str(process.returncode)+
+                                  '); inspect private local resources.', code)
         finally:
             if process.poll() is None:
                 process.terminate()

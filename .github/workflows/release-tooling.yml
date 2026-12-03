@@ -1,0 +1,159 @@
+name: Release tooling stability
+on:
+  pull_request:
+    branches: [feat/issue45-link-existing-inspection]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-tools-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  native-windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native Windows PowerShell 5 parser and actual Git lifecycle
+        shell: powershell
+        env:
+          KSU_TEST_REPORT: ${{ runner.temp }}\release-windows.json
+        run: |
+          foreach ($file in @('tools/Invoke-OwnerRelease.ps1','tools/Invoke-ManagedPostgres.ps1','tools/Test-ManagedPostgresBackup.ps1','tests/windows_release_tooling.Tests.ps1')) {
+              $tokens=$null;$errors=$null
+              [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file),[ref]$tokens,[ref]$errors) | Out-Null
+              if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ };exit 1 }
+          }
+          ./tests/windows_managed_guards.Tests.ps1
+          ./tests/windows_backup_policy.Tests.ps1
+          ./tests/windows_release_tooling.Tests.ps1
+      - name: Exact source exporter on native Windows
+        shell: powershell
+        run: |
+          $sha=(git rev-parse HEAD).Trim()
+          python -m deploy.release_candidate.bundle --profile postgresql --ref $sha --output "$env:RUNNER_TEMP\release-source"
+          if ($LASTEXITCODE -ne 0) { throw 'Source export failed' }
+          python -m deploy.release_candidate.bundle --verify "$env:RUNNER_TEMP\release-source"
+          if ($LASTEXITCODE -ne 0) { throw 'Source verification failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-Windows-Release-Checks
+          path: ${{ runner.temp }}/release-windows.json
+          retention-days: 14
+  protected-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q server tests/test_release_tooling.py tests/release_tools_container.py
+      - name: Safe errors and targeted API/security regressions
+        run: python -m unittest -v tests.test_release_tooling tests.test_api tests.test_offline_release tests.test_viewer tests.test_visit_link tests.test_managed_pg
+      - name: Transport security tests against the current accepted preservation baseline
+        run: |
+          python - <<'PY'
+          import unittest
+          def cases(suite):
+              for item in suite:
+                  if isinstance(item,unittest.TestSuite):yield from cases(item)
+                  else:yield item
+          tests=unittest.defaultTestLoader.loadTestsFromName('tests.test_pg_transport_profiles')
+          # The PR38 byte snapshot predates accepted PR41/46/48/49 changes.
+          # The next step checks ALL current business/UI/SQL bytes against production 1f484d.
+          tests=unittest.TestSuite(t for t in cases(tests) if not t.id().endswith('.test_release_business_ui_and_22_questions_are_byte_preserved'))
+          result=unittest.TextTestRunner(verbosity=2).run(tests)
+          if not result.wasSuccessful():raise SystemExit(1)
+          PY
+      - name: Preserve all business source, UI, SQL, runtime settings and Amvera
+        run: |
+          python - <<'PY'
+          import subprocess
+          base='1f484d0a89d93d71f02134008dada42f7197207f'
+          changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
+          allowed={'server/pg_backup.py','server/managed_pg.py'}
+          for path in changed:
+              if path.startswith(('server/','release_online/','offline/','deploy/managed_postgres/')) or path in ('amvera.yml','Dockerfile.managed-postgres'):
+                  assert path in allowed, 'Unrelated application source changed: '+path
+          PY
+      - name: Build exact managed release image locally, never deploy
+        run: |
+          python -m deploy.release_candidate.bundle --profile postgresql --ref "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/release-source"
+          docker build -t ksu-release-tools:test -f "$RUNNER_TEMP/release-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/release-source"
+      - name: Real protected PG17 and actual PowerShell scripts on Linux
+        run: python -m tests.release_tools_container --image ksu-release-tools:test --output "$RUNNER_TEMP/release-container.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Protected-PG17-Release-Checks
+          path: ${{ runner.temp }}/release-container.json
+          retention-days: 14
+  owner-package:
+    needs: [native-windows,protected-postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Single next-release kit, no data, no deployment
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,shutil,subprocess
+          from pathlib import Path
+          from deploy.release_candidate.bundle import export,verify
+          root=Path(os.environ['RUNNER_TEMP'])/'Owner-Release-Tools';root.mkdir()
+          sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          export(sha,root/'app-source','postgresql')
+          tools=root/'owner-tools';tools.mkdir()
+          for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
+              shutil.copyfile(Path('tools')/name,tools/name)
+          guide=Path('docs/OWNER_RELEASE_TOOLING.md').read_text()
+          guide=guide.replace("$ReleaseSha = (Get-Content -Raw .\\release-info.json | ConvertFrom-Json).source_sha", "$ReleaseSha = '"+sha+"'")
+          (root/'README-RU.md').write_text(guide)
+          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'1f484d0a89d93d71f02134008dada42f7197207f','production_updated':False,'corporate_data_included':False},indent=2)+'\n')
+          assert verify(root/'app-source')==sha
+          (root/'tooling-sha256.json').write_text(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()},indent=2)+'\n')
+          print('Verified next-release source/tooling SHA: '+sha)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Owner-Release-Tools
+          path: ${{ runner.temp }}/Owner-Release-Tools/
+          include-hidden-files: true
+          retention-days: 14
+      - uses: actions/download-artifact@v4
+        with:
+          name: Owner-Release-Tools
+          path: ${{ runner.temp }}/downloaded-tools
+      - name: Verify downloaded bytes
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from deploy.release_candidate.bundle import verify
+          root=Path(os.environ['RUNNER_TEMP'])/'downloaded-tools'
+          expected=json.loads((root/'tooling-sha256.json').read_text())
+          actual={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and p.name!='tooling-sha256.json'}
+          assert actual==expected
+          print(verify(root/'app-source'))
+          PY

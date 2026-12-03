@@ -33,7 +33,7 @@ def allowed(path,profile='sqlite'):
         re.fullmatch(r'(offline|release_online)/[^/]+\.(js|css|html|svg|webmanifest|txt)',path))
 
 
-def git(*args):return subprocess.run(['git',*args],check=True,capture_output=True).stdout
+def git(*args):return subprocess.run(['git','-c','core.autocrlf=false','-c','core.eol=lf',*args],check=True,capture_output=True).stdout
 
 
 def export(ref,output,profile='sqlite'):
@@ -59,12 +59,12 @@ def export(ref,output,profile='sqlite'):
             value=value.replace(b'ARG KSU_BUILD_SHA\n',('ARG KSU_BUILD_SHA='+ref+'\n').encode())
         target=root/path;target.parent.mkdir(parents=True,exist_ok=True)
         with target.open('xb') as out:out.write(value)
-    (root/'amvera.yml').write_text(CONFIG.replace('Dockerfile.offline-release',dockerfile))
+    (root/'amvera.yml').write_text(CONFIG.replace('Dockerfile.offline-release',dockerfile),encoding='utf-8',newline='\n')
     files={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file()}
     manifest={'format':'ksu-source-delivery-v1','source_sha':ref,'accepted_ancestor':ACCEPTED,'profile':profile,
         'transformations':[dockerfile+': default KSU_BUILD_SHA','amvera.yml: explicit release build, existing /data'],
         'files':files}
-    (root/'release-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+    (root/'release-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8',newline='\n')
     verify(root)
     return {'source_sha':ref,'source_files':len(files),'corporate_data_included':False,'deployed':False}
 

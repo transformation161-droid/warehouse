@@ -35,10 +35,15 @@ if ((Invoke-Docker info --format '{{.OSType}}') -ne 'linux') { throw 'Docker Des
 $imageId=Invoke-Docker image inspect --format '{{.Id}}' $Image
 if ($imageId -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Preloaded approved image required; no pull.' }
 New-Item -ItemType Directory -Path $target | Out-Null
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
-Set-Acl -LiteralPath $target -AclObject $acl
+if ($env:OS -eq 'Windows_NT') {
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
+    Set-Acl -LiteralPath $target -AclObject $acl
+} else {
+    & chmod 700 -- $target
+    if ($LASTEXITCODE -ne 0) { throw 'Private directory permissions could not be established.' }
+}
 $name='ksu-managed-owner-'+[Guid]::NewGuid().ToString('N');$volume=$name+'-work'
 Invoke-Docker volume create $volume | Out-Null
 $work=@('--mount',"type=volume,src=$volume,dst=/work")

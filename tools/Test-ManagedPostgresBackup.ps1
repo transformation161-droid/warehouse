@@ -27,10 +27,15 @@ Invoke-Docker image inspect $pg | Out-Null
 $imageId=Invoke-Docker image inspect --format '{{.Id}}' $Image
 if ($imageId -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Approved preloaded release image required.' }
 New-Item -ItemType Directory -Path $target | Out-Null
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
-Set-Acl -LiteralPath $target -AclObject $acl
+if ($env:OS -eq 'Windows_NT') {
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
+    Set-Acl -LiteralPath $target -AclObject $acl
+} else {
+    & chmod 700 -- $target
+    if ($LASTEXITCODE -ne 0) { throw 'Private directory permissions could not be established.' }
+}
 $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash
 $id=[Guid]::NewGuid().ToString('N');$name='ksu-managed-restore-'+$id;$pki=$name+'-tls';$data=$name+'-data';$work=$name+'-work'
 foreach ($volume in @($pki,$data,$work)) { Invoke-Docker volume create $volume | Out-Null }
@@ -41,14 +46,15 @@ $serverEnv=Join-Path $target 'local-server.env';$bootstrapEnv=Join-Path $target 
 Write-PrivateText $serverEnv "POSTGRES_PASSWORD=$super`nPOSTGRES_DB=ksu_restore`n"
 Write-PrivateText $bootstrapEnv "KSU_PG_TRANSPORT_PROFILE=verify-full`nKSU_PG_BOOTSTRAP_DSN=host=localhost port=5432 dbname=ksu_restore user=postgres password=$super sslmode=verify-full sslrootcert=/config/cert.pem`n"
 Write-PrivateText $adminEnv "KSU_PG_TRANSPORT_PROFILE=verify-full`nKSU_PG_ADMIN_DSN=host=localhost port=5432 dbname=ksu_restore user=ksu_admin password=$($passwords.ksu_admin) sslmode=verify-full sslrootcert=/config/cert.pem`n"
+try {
 Invoke-Docker run -d --pull never --name $name --cpus 0.5 --memory 1g --memory-swap 1g --env-file $serverEnv `
     --mount "type=volume,src=$data,dst=/var/lib/postgresql/data" --mount "type=volume,src=$pki,dst=/private-tls,readonly" $pg `
     bash -c 'cp /private-tls/* /tmp/ && chown postgres:postgres /tmp/key.pem /tmp/cert.pem && chmod 600 /tmp/key.pem && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/cert.pem -c ssl_key_file=/tmp/key.pem' | Out-Null
 $ready=$false
 for ($n=0;$n -lt 90;$n++) { & docker exec $name pg_isready -U postgres *> $null;if ($LASTEXITCODE -eq 0) { $ready=$true;break };Start-Sleep -Seconds 1 }
 if (-not $ready) { throw 'New local restore server did not start; existing resources unchanged.' }
-$common=@('run','--rm','--pull','never','--network',"container:$name",'--cpus','0.5','--memory','1g','--memory-swap','1g','--read-only',
-    '--mount',"type=volume,src=$work,dst=/work",'--mount',"type=volume,src=$pki,dst=/config,readonly",'-e','KSU_PG_RESTORE_DIR=/work')
+$common=@('run','--rm','--pull','never','--network',"container:$name",'--cpus','0.5','--memory','1g','--memory-swap','1g','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
+    '--mount',"type=volume,src=$work,dst=/work",'--mount',"type=volume,src=$pki,dst=/config,readonly",'-e','KSU_PG_RESTORE_DIR=/work','-e','TMPDIR=/work')
 $payload=$passwords | ConvertTo-Json -Compress
 $bootstrapArgs=$common+@('-i','--env-file',$bootstrapEnv,'--entrypoint','python',$imageId,'-m','server.managed_pg','bootstrap')
 $payload | & docker @bootstrapArgs
@@ -67,3 +73,9 @@ Invoke-Docker rm $export | Out-Null
 Invoke-Docker stop $name | Out-Null
 Write-Host "Independent restore PASS (all tables, revoked sessions, roles). Source SHA256 unchanged. Private report: $target"
 Write-Host "Only the NEW local server was stopped: $name . Retained volumes: $data / $work / $pki . No ports, source credentials, paid resources or production changes."
+
+} finally {
+    # Never leave a failed synthetic/local restore server running. Keep volumes/proof.
+    & docker container inspect $name *> $null
+    if ($LASTEXITCODE -eq 0) { & docker stop $name *> $null }
+}
