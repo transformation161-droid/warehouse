@@ -109,7 +109,7 @@
       const kind=['Недостачи по пересчётам','Сумма недостач'].includes(label)?'cost':label==='Инвентаризаций'?'inventories':null;
       if(kind)card.outerHTML=metric(METRICS[kind],data?format(value(data.metrics,kind),kind):'…','По загруженным отчётам','chart');
     }
-    for(const title of root.querySelectorAll('.card-title'))if(title.textContent==='История инвентаризаций')title.closest('section')?.remove();
+    for(const title of root.querySelectorAll('.card-title'))if(!root.querySelector('.site-passport')&&title.textContent==='История инвентаризаций')title.closest('section')?.remove();
     return root.innerHTML;
   }
   const baseOverview=renderOverview;
@@ -121,10 +121,12 @@
     const block=document.createElement('div');block.innerHTML=analytics(ui.siteId);
     const visuals=document.createElement('div');visuals.className='wo-site-visuals';visuals.innerHTML=heading('Аналитика списаний объекта','Те же расчёты, фильтры и права доступа, что в общем отчёте',btn('Полная ведомость','statement'));
     for(const node of [block.querySelector('.wo-filters'),block.querySelector('#wo-charts')])if(node)visuals.append(node);
-    const summary=root.querySelector('.grid.grid-4');
-    if(summary)summary.after(visuals);else root.append(visuals);
-    // Contacts, findings and inspection history stay ahead of the long analytic registry.
-    root.append(block);return root.innerHTML;
+    const history=root.querySelector('#site-passport-history');
+    // Keep passport/contact and native inventory history ahead of the unchanged analytics.
+    // Passport change history closes the page, after the analytics registry.
+    if(history){history.before(visuals);history.before(block)}
+    else{root.append(visuals);root.append(block)}
+    return root.innerHTML;
   };
 
   // Dialog HTML is kept in ui.modal so the existing sync renderer cannot reset edits.

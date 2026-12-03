@@ -15,32 +15,53 @@ function sitePhone(value){
  return value&&dial?'<a class="link" href="tel:'+attr(dial)+'">'+esc(value)+'</a>':'<span class="muted">Не указан</span>';
 }
 function sitePassportSummary(s){
+ if(ui.role!=='viewer'){
+  const saved=siteHistoryCache.get(siteHistoryKey(s.id,s.version));
+  if(saved)queueMicrotask(()=>{if(ui.siteId===s.id&&ui.role!=='viewer')updateSiteLastChange(saved.rows[0])});
+ }
  const readable=ui.role!=='viewer';
  return '<section class="card site-passport"><div class="card-title-row"><div class="card-title">Паспорт объекта</div>'+pill(s.isArchived?'В архиве':'В работе',s.isArchived?'neutral':'green')+'</div><div class="meta-list section-gap"><div><small>Название</small><strong>'+esc(s.name)+'</strong></div><div><small>Код</small><strong>'+esc(s.code||'Не заполнен')+'</strong></div>'+
  (readable?'<div class="span2"><small>Адрес</small><strong>'+esc(s.address||'Не указан')+'</strong></div><div><small>Кладовщик</small><strong>'+esc(s.storekeeper||'Не указан')+'</strong>'+sitePhone(s.storekeeperPhone)+'</div><div><small>Руководитель проекта</small><strong>'+esc(s.pm||'Не указан')+'</strong>'+sitePhone(s.pmPhone)+'</div>':'')+'</div>'+
  (readable?'<div class="divider"></div><h3 class="small-heading">Дополнительные контакты</h3>'+((s.contacts||[]).map(c=>'<div class="passport-contact"><small>'+esc(c.position||'Должность не указана')+'</small><strong>'+esc(c.name)+'</strong>'+sitePhone(c.phone)+(c.note?'<p class="passport-text tiny">'+esc(c.note)+'</p>':'')+'</div>').join('')||'<p class="muted tiny">Не добавлены</p>')+'<div class="divider"></div><h3 class="small-heading">Комментарий</h3><p class="passport-text">'+esc(s.comment||'Не заполнен')+'</p><p class="tiny muted" id="passport-last-change">Последнее изменение: '+esc(new Date(s.updatedAt).toLocaleString('ru-RU'))+'</p><div class="page-actions section-gap"><button class="btn secondary" data-action="edit-site" data-id="'+attr(s.id)+'">'+icon('edit')+' Изменить паспорт</button><button class="btn secondary" data-action="site-archive" data-id="'+attr(s.id)+'">'+(s.isArchived?'Вернуть в работу':'В архив')+'</button></div>':'')+'</section>';
 }
+// In-memory only, scoped to the current account and record version. Shared renderers
+// may rerender after analytics loads; keep audit rows and pagination stable.
+const siteHistoryCache=new Map(),siteHistoryRequests=new Set();
+function siteHistoryKey(id,version){return sessionUser.id+':'+id+':'+version}
+function historyRowsMarkup(rows){
+ return rows.map(r=>{
+  const changed=Object.keys(passportLabels).filter(k=>stable(r.before?.[k])!==stable(r.after?.[k]));
+  const value=x=>x===true?'Да':x===false?'Нет':Array.isArray(x)?x.map(c=>[c.position,c.name,c.phone,c.note].filter(Boolean).join(' · ')).join('\n'):String(x??'')||'Не заполнено';
+  return '<article class="passport-history-entry"><strong>'+esc(r.actor)+'</strong> <time>'+esc(new Date(r.at).toLocaleString('ru-RU'))+'</time><p class="tiny muted">'+(r.operation==='create'?'Создание объекта':changed.length===1&&changed[0]==='isArchived'?(r.after.isArchived?'Архивирование':'Возврат в работу'):'Изменение паспорта')+'</p>'+changed.map(k=>'<div class="passport-change"><small>'+esc(passportLabels[k])+'</small><div class="passport-text"><span class="muted">'+esc(value(r.before?.[k]))+'</span><span aria-hidden="true"> → </span><strong>'+esc(value(r.after?.[k]))+'</strong></div></div>').join('')+'</article>';
+ }).join('')||'<p class="muted">Изменений пока нет</p>';
+}
+function cachedHistoryMarkup(saved){
+ return historyRowsMarkup(saved.rows)+(saved.more?'<button class="btn secondary" data-action="site-history-more" data-before="'+saved.rows.at(-1).seq+'">Показать ещё</button>':'');
+}
 function sitePassportHistory(s){
  if(ui.role==='viewer')return '';
- queueMicrotask(()=>loadSiteHistory(s.id,s.version));
- return '<section class="card section-gap" id="site-passport-history"><div class="card-title">История изменений паспорта</div><div id="site-history-content" role="status">Загрузка…</div></section>';
+ const saved=siteHistoryCache.get(siteHistoryKey(s.id,s.version));
+ if(!saved)queueMicrotask(()=>loadSiteHistory(s.id,s.version));
+ return '<section class="card section-gap" id="site-passport-history"><div class="card-title">История изменений паспорта</div><div id="site-history-content" role="status">'+(saved?cachedHistoryMarkup(saved):'Загрузка…')+'</div></section>';
 }
 async function loadSiteHistory(id,version,before=null){
  const account=sessionUser?.id;if(!account||sessionUser.role==='viewer')return;
+ const key=siteHistoryKey(id,version),requestKey=key+':'+(before||'');
+ if(siteHistoryRequests.has(requestKey))return;siteHistoryRequests.add(requestKey);
  try{
   const rows=await api('history?'+new URLSearchParams({collection:'sites',record_id:id,...(before?{before}:{} )}));
-  if(sessionUser?.id!==account||ui.page!=='sites'||ui.siteId!==id||db.sites.find(s=>s.id===id)?.version!==version)return;
+  if(sessionUser?.id!==account||sessionUser.role==='viewer'||ui.page!=='sites'||ui.siteId!==id||db.sites.find(s=>s.id===id)?.version!==version)return;
   const root=$('#site-history-content');if(!root)return;
-  const html=rows.map(r=>{
-   const changed=Object.keys(passportLabels).filter(k=>stable(r.before?.[k])!==stable(r.after?.[k]));
-   const value=x=>x===true?'Да':x===false?'Нет':Array.isArray(x)?x.map(c=>[c.position,c.name,c.phone,c.note].filter(Boolean).join(' · ')).join('\n'):String(x??'')||'Не заполнено';
-   return '<article class="passport-history-entry"><strong>'+esc(r.actor)+'</strong> <time>'+esc(new Date(r.at).toLocaleString('ru-RU'))+'</time><p class="tiny muted">'+(r.operation==='create'?'Создание объекта':changed.length===1&&changed[0]==='isArchived'?(r.after.isArchived?'Архивирование':'Возврат в работу'):'Изменение паспорта')+'</p>'+changed.map(k=>'<div class="passport-change"><small>'+esc(passportLabels[k])+'</small><div class="passport-text"><span class="muted">'+esc(value(r.before?.[k]))+'</span><span aria-hidden="true"> → </span><strong>'+esc(value(r.after?.[k]))+'</strong></div></div>').join('')+'</article>';
-  }).join('')||'<p class="muted">Изменений пока нет</p>';
-  root.querySelector('[data-action="site-history-more"]')?.remove();
-  if(before)root.insertAdjacentHTML('beforeend',html);else root.innerHTML=html;
-  if(rows.length===100)root.insertAdjacentHTML('beforeend','<button class="btn secondary" data-action="site-history-more" data-before="'+rows.at(-1).seq+'">Показать ещё</button>');
-  if(!before&&rows[0]&&$('#passport-last-change'))$('#passport-last-change').textContent='Последнее изменение: '+new Date(rows[0].at).toLocaleString('ru-RU')+' · '+rows[0].actor;
+  const previous=before?siteHistoryCache.get(key)?.rows||[]:[],seen=new Set(previous.map(r=>r.seq));
+  const saved={rows:[...previous,...rows.filter(r=>!seen.has(r.seq))],more:rows.length===100};
+  siteHistoryCache.set(key,saved);
+  while(siteHistoryCache.size>10)siteHistoryCache.delete(siteHistoryCache.keys().next().value);
+  root.innerHTML=cachedHistoryMarkup(saved);updateSiteLastChange(saved.rows[0]);
  }catch(error){if(sessionUser?.id===account&&ui.siteId===id&&$('#site-history-content'))$('#site-history-content').innerHTML='<p role="alert">'+esc(error.message)+'</p><button class="btn secondary" data-action="site-history-more">Повторить загрузку</button>'}
+ finally{siteHistoryRequests.delete(requestKey)}
+}
+function updateSiteLastChange(row){
+ if(row&&$('#passport-last-change'))$('#passport-last-change').textContent='Последнее изменение: '+new Date(row.at).toLocaleString('ru-RU')+' · '+row.actor;
 }
 function contactFields(c={}){
  return '<fieldset class="passport-contact-editor"><legend>Контактное лицо</legend><div class="form-grid"><div class="field"><label>Должность</label><input data-contact="position" maxlength="120" value="'+attr(c.position||'')+'"></div><div class="field"><label>ФИО / имя *</label><input data-contact="name" required maxlength="120" value="'+attr(c.name||'')+'"></div><div class="field"><label>Телефон</label><input type="tel" data-contact="phone" maxlength="80" value="'+attr(c.phone||'')+'"></div><div class="field"><label>Примечание</label><input data-contact="note" maxlength="1000" value="'+attr(c.note||'')+'"></div></div><button type="button" class="btn secondary" data-action="remove-site-contact">Удалить контакт</button></fieldset>';
