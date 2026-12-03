@@ -158,8 +158,9 @@ def main():
             from .production_init import initialize as setup
             result=setup(dsn,json.loads(Path(args.source).read_text(encoding='utf-8-sig')),args.output)
         elif args.operation in ('upgrade-sites','rollback-sites'):
-            from .site_passports import change_policies
-            result=change_policies(dsn,rollback=args.operation=='rollback-sites')
+            from .site_passports import change_policies,verified_proof
+            proof=verified_proof(args.source)
+            result=change_policies(dsn,rollback=args.operation=='rollback-sites',proof=proof)
             if args.output:atomic_json(Path(args.output),result,exclusive=True)
             result={k:v for k,v in result.items() if k!='tables'}
         elif args.operation=='migrate':

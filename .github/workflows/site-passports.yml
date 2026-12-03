@@ -105,3 +105,58 @@ jobs:
           name: Release2-FindingDrafts-Regression
           path: ${{ runner.temp }}/finding-drafts-regression
           retention-days: 30
+  owner-package:
+    needs: [targeted,native-windows,postgres-ui-restore]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Single next-release kit, no data, no deployment
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,shutil,subprocess
+          from pathlib import Path
+          from deploy.release_candidate.bundle import export,verify
+          root=Path(os.environ['RUNNER_TEMP'])/'Release2-Owner-Kit';root.mkdir()
+          sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          export(sha,root/'app-source','postgresql')
+          tools=root/'owner-tools';tools.mkdir()
+          for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
+              shutil.copyfile(Path('tools')/name,tools/name)
+          guide=Path('docs/RELEASE2_SITE_PASSPORTS.md').read_text()
+          guide=guide.replace("$ReleaseSha = (Get-Content -Raw .\\release-info.json | ConvertFrom-Json).source_sha", "$ReleaseSha = '"+sha+"'")
+          (root/'README-RU.md').write_text(guide)
+          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'1f484d0a89d93d71f02134008dada42f7197207f','required_site_policy':1,'policy_migration_automatic':False,'production_updated':False,'corporate_data_included':False},indent=2)+'\n')
+          assert verify(root/'app-source')==sha
+          (root/'tooling-sha256.json').write_text(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()},indent=2)+'\n')
+          print('Verified next-release source/tooling SHA: '+sha)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Release2-Owner-Kit
+          path: ${{ runner.temp }}/Release2-Owner-Kit/
+          include-hidden-files: true
+          retention-days: 14
+      - uses: actions/download-artifact@v4
+        with:
+          name: Release2-Owner-Kit
+          path: ${{ runner.temp }}/downloaded-tools
+      - name: Verify downloaded bytes
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from deploy.release_candidate.bundle import verify
+          root=Path(os.environ['RUNNER_TEMP'])/'downloaded-tools'
+          expected=json.loads((root/'tooling-sha256.json').read_text())
+          actual={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and p.name!='tooling-sha256.json'}
+          assert actual==expected
+          print(verify(root/'app-source'))
+          PY

@@ -140,6 +140,24 @@ with psycopg.connect(v['dsn'],row_factory=dict_row) as raw:
                     report=clients['inspector'].get('/api/reports/'+ext+'?site=s2')
                     assert report.status_code==200 and len(report.content)>100,report.text[:100]
                 passed('unassigned_site_findings_photos_reports_and_independent_viewer_attachment_acl')
+                # A manager's imported plan on a site with no inspector assignment.
+                raw_plan=b"item;externalId;price\nDEMO drill;tool-1;100\nDEMO saw;tool-2;200\n"
+                plan=clients['manager'].post('/api/inventory-plan/commit',json={'name':'DEMO.csv',
+                    'content':base64.b64encode(raw_plan).decode(),'siteId':'s2','date':'2026-12-03','title':'ДЕМО · Рабочий пересчёт'})
+                assert plan.status_code==200,plan.text
+                inventory_id=plan.json()['inventoryId']
+                lines=[line for line in state('inspector')['inventoryLines'] if line['inventoryId']==inventory_id]
+                assert len(lines)==2
+                for index,line in enumerate(lines):
+                    counted=clients['inspector'].patch('/api/inventory-lines/'+line['id']+'/count',json={
+                        'expectedVersion':line['version'],'actual':1+index,'reason':'ДЕМО · Излишек' if index else ''})
+                    assert counted.status_code==200,counted.text
+                inv=next(i for i in state()['inventories'] if i['id']==inventory_id)
+                assert clients['inspector'].post('/api/inventories/'+inventory_id+'/finalize',json={'expectedVersion':inv['version']}).status_code==403
+                assert clients['manager'].post('/api/inventories/'+inventory_id+'/finalize',json={'expectedVersion':inv['version']}).status_code==200
+                saved_inventory={k:state()[k] for k in ('inventories','inventoryLines')}
+                assert clients['inspector'].get('/api/writeoff-analytics?site=s2').status_code==200
+                passed('unassigned_site_cross_author_inventory_counting_preserves_manager_approval_and_analytics')
                 visit={'siteId':'s1','date':'2026-12-03','assignedTo':'inspector'}
                 assert change('manager','visits',visit,'planned').status_code==200
                 package=clients['inspector'].post('/api/offline/packages',json={'siteIds':['s1','s2']})
@@ -152,6 +170,7 @@ with psycopg.connect(v['dsn'],row_factory=dict_row) as raw:
                 sent=clients['inspector'].post('/api/offline/changes',json=pending);assert sent.status_code==200,sent.text
                 assert clients['inspector'].post('/api/offline/changes',json=pending).json()==sent.json()
                 assert sum(f['id']=='offline-old-site' for f in state()['findings'])==1
+                assert all(state()[k]==v for k,v in saved_inventory.items())
                 passed('old_offline_package_pending_mutation_and_receipt_survive_rename_archive')
                 p=site('s1');before_related={k:state()[k] for k in ('findings','inspections','visits','inventories','inventoryLines')}
                 assert change('inspector','sites',{'isArchived':True},'s1',p['version']).status_code==200
@@ -223,7 +242,7 @@ with psycopg.connect(v['dsn'],row_factory=dict_row) as raw:
                         page.locator('[data-action=edit-site]').click();page.locator('.passport-contact-editor').last.locator('[data-action=remove-site-contact]').click()
                         page.locator('[data-action=save-site]').click();expect(page.locator('.passport-contact')).to_have_count(2)
                         page.locator('[data-action=site-archive]').click();expect(page.locator('.modal')).to_contain_text('Остаются открытые нарушения');shot('07-archive-warning')
-                        page.locator('[data-action=confirm-site-archive]').dblclick();expect(page.locator('#sync-status')).to_have_text('Общая база · синхронизировано')
+                        page.locator('[data-action=confirm-site-archive]').evaluate("(button)=>{button.click();button.click()}");expect(page.locator('#sync-status')).to_have_text('Общая база · синхронизировано')
                         expect(page.locator('.site-passport')).to_contain_text('В архиве')
                         page.reload();expect(page.locator('.workspace')).to_be_visible();page.evaluate("navTo('sites','s1')")
                         expect(page.locator('.site-passport')).to_contain_text('Северный квартал')

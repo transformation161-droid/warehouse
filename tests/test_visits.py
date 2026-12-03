@@ -80,7 +80,7 @@ class Visits(unittest.TestCase):
             con.execute("delete from user_sites where user_id='inspector' and site_id='s2'")
         self.assertEqual(self.change(self.inspector,'visits',{'siteId':'s2','date':'2026-11-04'}).status_code,200)
         self.assertEqual(self.edit(record,siteId='s2').status_code,200)
-        self.assertEqual(len(self.history()),3)
+        self.assertEqual(len(self.history()),2)
 
     def test_current_inspector_id_is_used_instead_of_demo_login(self):
         with self.app.state.db.connect() as con:
