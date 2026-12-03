@@ -34,7 +34,7 @@ def run(image,output):
             assert response.status_code==200
             client.headers['X-CSRF-Token']=response.json()['csrf']
             photo=io.BytesIO();Image.new('RGB',(16,16),'blue').save(photo,format='PNG')
-            media=client.post('/api/media',json={'siteId':'s1','content':base64.b64encode(photo.getvalue()).decode(),'mutationId':uuid4().hex})
+            media=client.post('/api/media',json={'siteId':'s1','content':base64.b64encode(photo.getvalue()).decode()})
             assert media.status_code==200,media.status_code
             state=client.get('/api/state').json()
             results=[{'questionId':q['id'],'status':'ok'} for q in state['questions']]

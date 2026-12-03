@@ -147,6 +147,13 @@ function Get-ReleaseHealth($Address) {
     if ($h.status -ne 'ok' -or $h.backend -ne 'postgresql' -or $h.build -cnotmatch '^[a-f0-9]{40}$') { Fail-Release 'HEALTH_NOT_POSTGRES' }
     $h
 }
+function Assert-ReleaseEnv($File) {
+    Test-PrivateReleasePath $File
+    $item=Get-Item -LiteralPath $File
+    if ($item.PSIsContainer) { Fail-Release 'ENV_NOT_REGULAR' }
+    $bindings=@(Get-Content -Encoding UTF8 -LiteralPath $File | Where-Object { $_ -match '^KSU_PG_BACKUP_DSN(?:_FILE)?=.+$' })
+    if ($bindings.Count -ne 1) { Fail-Release 'BACKUP_ENV_BINDING_MISSING_OR_AMBIGUOUS' }
+}
 function Get-ReleaseEnv($Explicit,$Saved,$Preferences) {
     $candidates=@($Explicit,$Saved)
     foreach ($file in @($Preferences,(Join-Path $env:LOCALAPPDATA 'INSTRAKT/Release-47-45/release-state.json'))) {
@@ -158,8 +165,7 @@ function Get-ReleaseEnv($Explicit,$Saved,$Preferences) {
         if ($candidate) {
             Write-Host ('Previously selected backup configuration: '+$candidate)
             if (Test-Path -LiteralPath $candidate) {
-                Test-PrivateReleasePath $candidate
-                if ((Get-Item -LiteralPath $candidate).PSIsContainer) { Fail-Release 'ENV_NOT_REGULAR' }
+                Assert-ReleaseEnv $candidate
                 return [IO.Path]::GetFullPath($candidate)
             }
             if ($candidate -eq $Explicit) { Fail-Release 'ENV_MISSING' }
@@ -173,7 +179,7 @@ function Get-ReleaseEnv($Explicit,$Saved,$Preferences) {
     $last=@($candidates | Where-Object { $_ }) | Select-Object -First 1
     if ($last) { $picker.InitialDirectory=Split-Path -Parent $last;$picker.FileName=Split-Path -Leaf $last }
     if ($picker.ShowDialog() -ne 'OK') { Fail-Release 'ENV_SELECTION_CANCELLED' }
-    Test-PrivateReleasePath $picker.FileName
+    Assert-ReleaseEnv $picker.FileName
     $picker.FileName
 }
 function Get-ReleaseImageId($Tag) {
@@ -210,7 +216,7 @@ function Get-ReleaseBackupPackage($File) {
             if ($entry.Length -gt 65536) { Fail-Release 'BACKUP_PACKAGE_INVALID' }
             $reader=New-Object IO.StreamReader($entry.Open())
             try { $manifest=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($manifest.format -ne 'ksu-pg-backup-v1' -or $manifest.schema_version -ne 4 -or $manifest.sessions_revoked -ne $true) { Fail-Release 'BACKUP_PACKAGE_INVALID' }
+            if ($manifest.format -ne 'ksu-pg-backup-v1' -or $manifest.schema_version -ne 4 -or $manifest.sessions_revoked -isnot [bool] -or $manifest.sessions_revoked -ne $true) { Fail-Release 'BACKUP_PACKAGE_INVALID' }
             $keys=@($manifest.tables.PSObject.Properties.Name | Sort-Object)
             if (($keys -join ',') -cne (($ReleaseTables | Sort-Object) -join ',')) { Fail-Release 'BACKUP_TABLES_INVALID' }
             foreach ($table in $ReleaseTables) {
@@ -221,12 +227,15 @@ function Get-ReleaseBackupPackage($File) {
             if ($actual -cne $manifest.dump_sha256) { Fail-Release 'BACKUP_DUMP_CHECKSUM' }
         } finally { $zip.Dispose() }
         [pscustomobject]@{Hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $item.FullName).Hash.ToLowerInvariant();Manifest=$manifest}
-    } catch { Fail-Release 'BACKUP_PACKAGE_INVALID' }
+    } catch {
+        if ($_.Exception.Message -match '^KSU_RELEASE_(BACKUP_PACKAGE_INVALID|BACKUP_TABLES_INVALID|BACKUP_DUMP_CHECKSUM)\.') { Fail-Release $Matches[1] }
+        Fail-Release 'BACKUP_PACKAGE_INVALID'
+    }
 }
 function Test-ReleaseProof($s,$Package) {
     if (-not $s.proofPath -or -not (Test-Path -LiteralPath $s.proofPath)) { Fail-Release 'RESTORE_NOT_VERIFIED' }
     $proof=Get-Content -Raw -Encoding UTF8 -LiteralPath $s.proofPath | ConvertFrom-Json
-    if ($proof.verified -ne $true -or $proof.sessions_revoked -ne $true -or $proof.package_sha256 -cne $Package.Hash) { Fail-Release 'RESTORE_NOT_VERIFIED' }
+    if ($proof.verified -isnot [bool] -or $proof.verified -ne $true -or $proof.sessions_revoked -isnot [bool] -or $proof.sessions_revoked -ne $true -or $proof.package_sha256 -cne $Package.Hash) { Fail-Release 'RESTORE_NOT_VERIFIED' }
     $keys=@($proof.tables.PSObject.Properties.Name | Sort-Object)
     if (($keys -join ',') -cne (($ReleaseTables | Sort-Object) -join ',')) { Fail-Release 'RESTORE_TABLES_INVALID' }
     foreach ($table in $ReleaseTables) {
@@ -294,11 +303,10 @@ function New-ReleaseState($Sha,$Before,$OldBuild,$Offline,$Repo,$Address,$EnvFil
     [pscustomobject]@{format='ksu-owner-release-v1';sha=$Sha;before=$Before;oldBuild=$OldBuild;offline=$Offline;
         repository=$Repo;origin=$Address;backupEnv=$EnvFile;image=('ksu-owner-release:'+$Sha.Substring(0,12));
         imageId='';commit='';backupPath='';backupHash='';backupStartedAt='';backupEnvHash='';
-        proofPath='';proofHash='';verifiedAt='';published='';rollback='';rollbackBackup='';stage='preflight';lastError=''}
+        proofPath='';proofHash='';verifiedAt='';published='';rollback='';rollbackBackup='';rollbackBackupStartedAt='';stage='preflight';lastError=''}
 }
 function Publish-Release($Root,$s) {
     $s.stage='publish';Save-ReleaseState $Root $s
-    Assert-ReleaseBackup $s
     $delivery=Join-Path $Root 'delivery'
     if ((Invoke-ReleaseGit $delivery @('rev-parse','HEAD')).Text.Trim() -cne $s.commit) { Fail-Release 'DELIVERY_CHANGED' }
     Export-ReleaseTree $delivery $s.commit (Join-Path $Root ('commit-'+$s.commit)) $s.sha
@@ -326,11 +334,15 @@ function Rollback-Release($Root,$s) {
     Export-ReleaseTree $delivery $s.before (Join-Path $Root 'rollback-source') $s.oldBuild
     $backupValid=$false
     if ($s.rollbackBackup -and (Test-Path -LiteralPath $s.rollbackBackup)) {
-        Get-ReleaseBackupPackage $s.rollbackBackup | Out-Null;$backupValid=$true
+        Get-ReleaseBackupPackage $s.rollbackBackup | Out-Null
+        if ($s.rollbackBackupStartedAt) {
+            $age=([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($s.rollbackBackupStartedAt)).TotalMinutes
+            $backupValid=$age -ge 0 -and $age -le 60
+        }
     }
     if (-not $backupValid) {
         $directory=Join-Path $Root ('before-rollback-'+[Guid]::NewGuid().ToString('N'))
-        $s.rollbackBackup=Join-Path $directory 'backup.ksubackup';Save-ReleaseState $Root $s
+        $s.rollbackBackup=Join-Path $directory 'backup.ksubackup';$s.rollbackBackupStartedAt=[DateTimeOffset]::UtcNow.ToString('o');Save-ReleaseState $Root $s
         Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','backup','-Role','backup','-EnvFile',$s.backupEnv,'-OutputDirectory',$directory,'-Image',$s.imageId)
         Get-ReleaseBackupPackage $s.rollbackBackup | Out-Null
     }

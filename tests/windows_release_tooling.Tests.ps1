@@ -34,13 +34,11 @@ function BackupFixture($File) {
     $hash=[Security.Cryptography.SHA256]::Create()
     try { $dumpHash=([BitConverter]::ToString($hash.ComputeHash($dump))).Replace('-','').ToLowerInvariant() } finally { $hash.Dispose() }
     $manifest=@{format='ksu-pg-backup-v1';schema_version=4;sessions_revoked=$true;tables=$tables;dump_sha256=$dumpHash}
-    $zip=[IO.Compression.ZipFile]::Open($File,[IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($name in @('database.dump','manifest.json')) {
-            $entry=$zip.CreateEntry($name,[IO.Compression.CompressionLevel]::NoCompression);$stream=$entry.Open()
-            try { $bytes=if($name -eq 'database.dump'){$dump}else{[Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json -Depth 5))};$stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
-        }
-    } finally { $zip.Dispose() }
+    # .NET Framework NoCompression can still use DEFLATE. Match the actual Python
+    # producer's ZIP_STORED format, without changing production validation.
+    $manifestPath=$File+'.manifest.json';WriteUtf8 $manifestPath ($manifest | ConvertTo-Json -Depth 5)
+    $code="import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],'w',compression=zipfile.ZIP_STORED); z.writestr('database.dump',sys.argv[3].encode('utf-8')); z.write(sys.argv[2],'manifest.json'); z.close()"
+    Invoke-ReleaseNative 'python' @('-c',$code,$File,$manifestPath,'DEMO synthetic gate fixture, NOT a PG restore test') | Out-Null
 }
 function ProofFixture($State,$Output) {
     New-Item -ItemType Directory -Force -Path $Output | Out-Null
@@ -77,7 +75,7 @@ try {
     Invoke-ReleaseGit $repo @('fetch','origin') | Out-Null
     $work=Join-Path $root 'work';New-PrivateReleaseDirectory $work
     $source=Join-Path $work 'source';SourceFixture $source $b "DEMO new LF`nand intentional CRLF`r`n"
-    $envFile=Join-Path $root 'synthetic.env';WriteUtf8 $envFile 'SYNTHETIC=ONLY'
+    $envFile=Join-Path $root 'synthetic.env';WriteUtf8 $envFile 'KSU_PG_BACKUP_DSN=SYNTHETIC_ONLY'
     $s=New-ReleaseState $b $base $a 'off' $repo 'https://synthetic.invalid' $envFile
     Export-ReleaseTree $repo $base (Join-Path $work 'before') $a
     # Fail an actual native Git commit, then repair only the hook.
@@ -117,7 +115,7 @@ try {
     Refused { Publish-Release $work $s } 'BACKUP_PACKAGE_INVALID'
     Assert ((GitText $repo @('rev-parse','origin/master')) -ceq $base) 'Publish occurred without backup'
     Passed 'publish_refuses_unconfirmed_backup_before_git_push'
-    Refused { Backup-Release $work $s }
+    Refused { Backup-Release $work $s } 'DEMO recoverable restore interruption'
     Assert ($script:dumpCalls -eq 1 -and $script:restoreCalls -eq 1) 'First fault injection did not run expected stages'
     $s=Read-ReleaseState $work;$script:failRestore=$false
     Backup-Release $work $s
@@ -136,6 +134,12 @@ try {
     Passed 'publish_refuses_changed_backup_or_restore_proof'
     Publish-Release $work $s
     Assert ((GitText $repo @('rev-parse','origin/master')) -ceq $s.commit) 'Local bare remote not updated'
+    # Acknowledging a previously successful push must not repeat/refresh DB stages.
+    $date=$s.backupStartedAt;$s.backupStartedAt=[DateTimeOffset]::UtcNow.AddMinutes(-61).ToString('o')
+    Publish-Release $work $s
+    Assert ($script:dumpCalls -eq 1) 'Acknowledgement repeated the dump'
+    $s.backupStartedAt=$date
+    Passed 'lost_push_reply_acknowledged_without_new_backup_or_deploy'
     # Actual revert/push to a LOCAL bare Git repository. Database call remains a fixture.
     $pushHook=Join-Path $repo '.git/hooks/pre-push';WriteUtf8 $pushHook "#!/bin/sh`nexit 1`n"
     Refused { Rollback-Release $work $s }
