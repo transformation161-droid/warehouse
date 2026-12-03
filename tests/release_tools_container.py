@@ -52,7 +52,7 @@ def run(image,output):
         # Reproduce the temp failure under an actually read-only root filesystem.
         negative=docker('run','--rm','--pull','never','--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
             '--env-file',str(env),'-e','TMPDIR=/missing','--mount',f'type=bind,src={root},dst=/config,readonly',
-            '--entrypoint','python',image,'-c',"import os; from server.pg_backup import run_tool; run_tool('pg_restore',['--version'],os.environ['KSU_PG_BACKUP_DSN'])",
+            '--entrypoint','python',image,'-c',"import os\nfrom server.pg_backup import run_tool, BackupError\ntry:\n run_tool('pg_restore',['--version'],os.environ['KSU_PG_BACKUP_DSN'])\nexcept BackupError as error:\n raise SystemExit(error.code+': '+str(error))",
             check=False,capture_output=True,text=True)
         assert negative.returncode!=0 and 'PG_TEMP_UNAVAILABLE' in negative.stderr
         command=['pwsh','-NoProfile','-File','tests/release_backup_container.ps1','-SourceContainer',pg['network']+'-source',

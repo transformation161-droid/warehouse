@@ -40,7 +40,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\owner-tools\Invoke-Own
 
 Это единственное действие, отправляющее новый код в существующий Git Amvera master. Перед push заново проверяются remote/master и текущий production, manifest/commit, hash/restore/context backup и возраст копии: **не более 60 минут от начала создания**. Истёкшая копия, изменённый env/backup/proof, неполное восстановление или чужой commit не дают разрешения. Копия онлайн согласована, но не гарантирует отсутствия записей после snapshot: `-WritesPaused` подтверждает организационную паузу, скрипт не выдаёт её за серверный maintenance lock. Если работа возобновлялась, обязателен новый Backup с `-RefreshBackup -WritesPaused`.
 
-Publish сообщает об отправке кода, не о подтверждённом старте. В существующей Amvera открыть последнюю сборку/запуск и дождаться успеха. Минимальный smoke: health нового source SHA/PostgreSQL с прежним offline, вход и чтение одного существующего акта/фото. Полная UI/PWA-приёмка не повторяется. Никаких переменных, ролей и настроек Amvera не менять.
+Publish сообщает об отправке кода, не о подтверждённом старте. В существующей Amvera открыть последнюю сборку/запуск и дождаться успеха. После успешной сборки выполнить read-only smoke:
+
+```powershell
+$Expected = (Get-Content -Raw .\release-info.json | ConvertFrom-Json).source_sha
+$Origin = 'https://instrakt-ksu-control-kiyanish.msk1.amvera.tech'
+$Health = Invoke-RestMethod "$Origin/api/health" -TimeoutSec 20
+$Health | Select-Object status,build,backend,offline
+if ($Health.status -ne 'ok' -or $Health.build -cne $Expected -or $Health.backend -ne 'postgresql') { throw 'Новая сборка ещё не подтверждена; не повторять push вслепую' }
+foreach ($Asset in @('finding_drafts.js','visit_link.js')) {
+    if ((Invoke-WebRequest -UseBasicParsing "$Origin/$Asset" -TimeoutSec 20).StatusCode -ne 200) { throw 'Статический модуль недоступен' }
+}
+```
+
+Сверить offline с сохранённым состоянием (Status), войти и открыть один существующий акт/фото. Полная UI/PWA-приёмка не повторяется. Никаких переменных, ролей и настроек Amvera не менять.
 
 ## Продолжение после ошибки или закрытия PowerShell
 
