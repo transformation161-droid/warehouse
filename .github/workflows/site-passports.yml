@@ -25,7 +25,7 @@ jobs:
       - run: python -m compileall -q server tests
       - run: node --check release_online/site_passports.js && node --check release_online/app.js && node --check release_online/sync.js
       - name: Passport contracts, security and accepted feature regressions
-        run: python -m unittest -v tests.test_site_passports tests.test_api tests.test_viewer tests.test_visit_link tests.test_visits tests.test_calendar tests.test_offline_release tests.test_release_tooling tests.test_writeoff_pilot
+        run: python -m unittest -v tests.test_site_passports tests.test_production_init tests.test_api tests.test_viewer tests.test_visit_link tests.test_visits tests.test_calendar tests.test_offline_release tests.test_release_tooling tests.test_writeoff_pilot
       - run: python -m pytest -q tests/test_inventory_plan.py
       - name: Preserve accepted finding drafts, linking and release tooling source
         run: git diff --exit-code 487574e6e0c547dad915401d9e7779bbe799a372 HEAD -- release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py tools/Invoke-OwnerRelease.ps1 tools/Test-ManagedPostgresBackup.ps1 deploy/release_candidate/bundle.py

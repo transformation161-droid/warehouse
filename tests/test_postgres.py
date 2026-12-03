@@ -155,10 +155,10 @@ class PostgreSQL(unittest.TestCase):
                 con.execute("update users set role='manager' where id='inspector'")
         self.inv();url=self.photo()
         with psycopg.connect(self.admin) as con:con.execute("delete from ksu.user_sites where user_id='inspector' and site_id='s1'")
-        self.assertEqual(self.inspector.get(url).status_code,404)
+        self.assertEqual(self.inspector.get(url).status_code,200)
         with self.app.state.db.connect(self.app.state.db.user('inspector')) as con:
-            self.assertFalse(con.execute("select 1 from records where site_id='s1'").fetchall())
-            self.assertFalse(con.execute("select 1 from media where site_id='s1'").fetchall())
+            self.assertTrue(con.execute("select 1 from records where site_id='s1'").fetchall())
+            self.assertTrue(con.execute("select 1 from media where site_id='s1'").fetchall())
             self.assertFalse(con.execute("select 1 from audit where collection='visits'").fetchall())
         with self.app.state.db.connect(self.app.state.db.user('manager')) as con:
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):con.execute("update audit set operation='fake'")
@@ -179,8 +179,8 @@ class PostgreSQL(unittest.TestCase):
         with self.app.state.db.connect(self.app.state.db.user('manager')) as con:
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):con.execute("delete from decision_records")
         with psycopg.connect(self.admin) as con:con.execute("delete from ksu.user_sites where user_id='inspector' and site_id='s1'")
-        self.assertEqual(self.inspector.get('/api/decisions').json()['total'],0)
-        self.assertEqual(self.inspector.get('/api/decisions/'+rows[0]['id']).status_code,404)
+        self.assertEqual(self.inspector.get('/api/decisions').json()['total'],1)
+        self.assertEqual(self.inspector.get('/api/decisions/'+rows[0]['id']).status_code,200)
 
     def test_import_failure_is_atomic_and_cross_role_duplicate(self):
         ident=self.upload(self.book([self.row(sourceId='1'),self.row(sourceId='2')]))

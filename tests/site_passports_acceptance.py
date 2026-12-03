@@ -224,11 +224,18 @@ with psycopg.connect(v['dsn'],row_factory=dict_row) as raw:
                         def browser_login(role,target=page):
                             target.goto(origin);target.locator('#username').fill(role);target.locator('#password').fill(accounts[role]);target.locator('#login-form button').click();expect(target.locator('.workspace')).to_be_visible()
                         def shot(name,target=page):target.screenshot(path=str(out/(name+'.png')),full_page=True)
-                        browser_login('manager');page.evaluate("navTo('sites')")
+                        browser_login('manager')
+                        clean=site('by-manager');assert change('manager','sites',{'isArchived':True},clean['id'],clean['version']).status_code==200
+                        page.reload();expect(page.locator('.stat-card').first.locator('.stat-value')).to_have_text('2')
+                        expect(page.locator('.object-row [data-action=site-detail][data-id=by-manager]')).to_have_count(0)
+                        expect(page.locator('.object-row [data-action=site-detail][data-id=s2]')).to_have_count(1)
+                        clean=site('by-manager');assert change('manager','sites',{'isArchived':False},clean['id'],clean['version']).status_code==200
+                        page.reload();expect(page.locator('.workspace')).to_be_visible();page.evaluate("navTo('sites')")
+                        passed('dashboard_active_count_and_archived_priority_with_and_without_open_problems')
                         expect(page.locator('.object-card')).to_have_count(4);shot('01-sites')
                         page.locator('#site-status-filter').select_option('archived');expect(page.locator('.object-card')).to_have_count(1);shot('02-archive')
                         page.locator('#site-status-filter').select_option('all')
-                        page.locator('#site-search').fill('Анна');expect(page.locator('.object-card')).to_have_count(3)
+                        page.locator('#site-search').fill('Анна');expect(page.locator('.object-card')).to_have_count(4)
                         page.locator('#site-search').fill('NS-01');expect(page.locator('.object-card')).to_have_count(1)
                         page.locator('[data-action=site-detail]').click();expect(page.locator('#site-history-content')).to_contain_text('Изменение паспорта')
                         expect(page.locator('.site-passport a[href^="tel:"]')).to_have_count(4);shot('03-passport')
@@ -278,7 +285,15 @@ with psycopg.connect(v['dsn'],row_factory=dict_row) as raw:
                     finally:restored_app.state.import_jobs.close()
                 passed('pg17_backup_independent_restore_all_16_fingerprints_and_restarted_app')
                 # Reverse only policies; do not restore an older DB or remove new passport data.
-                saved=facts();assert change_policies(pg['source']['admin'],rollback=True)['tables']==saved
+                saved=facts()
+                bad_proof={'tables':{**saved,'records':{'count':-1,'sha256':'0'*64}}}
+                try:change_policies(pg['source']['admin'],rollback=True,proof=bad_proof)
+                except Exception as error:
+                    assert getattr(error,'code',None)=='PG_SITE_POLICY_BACKUP_NOT_CURRENT'
+                else:raise AssertionError('Changed backup proof was accepted')
+                assert facts()==saved
+                assert change_policies(pg['source']['admin'],rollback=True,proof=restored)['tables']==saved
+                passed('policy_change_refuses_noncurrent_verified_backup_without_modifying_data')
                 old_read="""
 import json,sys
 from server.app import create_app
@@ -300,6 +315,20 @@ finally:app.state.import_jobs.close()
                 after=facts();assert change_policies(pg['source']['admin'])['tables']==after
                 assert any(f['id']=='rollback-new-safe-finding' for f in state()['findings'])
                 passed('policy_rollback_previous_production_reads_and_writes_new_data_then_reupgrade')
+                legacy_env={k:v for k,v in os.environ.items() if k not in ('KSU_OFFLINE_MODE','KSU_SCHEMA_MODE','KSU_DEPLOYMENT_PROFILE')}
+                legacy_env.update(KSU_INVENTORY_PLAN_ENABLED='off',KSU_TEST_PG_ADMIN_DSN=pg['source']['root'],
+                    KSU_TEST_PG_RUNTIME_DSN=pg['source']['runtime'])
+                upstream=subprocess.run([sys.executable,'-m','unittest','-v','tests.test_postgres',
+                    'tests.test_offline_release.PostgreSQLRelease','tests.test_viewer.PostgreSQLViewer'],env=legacy_env,
+                    text=True,capture_output=True,timeout=240)
+                print(upstream.stdout+upstream.stderr,flush=True)
+                assert upstream.returncode==0,'Real PostgreSQL regression suite failed'
+                passed('existing_pg_api_offline_and_viewer_regressions_on_actual_postgresql17')
+                from tests.clean_pg_acceptance import run as clean_run
+                with patch.dict(os.environ,{**clients_env,'KSU_INVENTORY_PLAN_ENABLED':'off'}):
+                    clean=clean_run()
+                assert clean['clean_initialization'] and clean['backup_restore_all_16_tables']
+                passed('new_clean_production_setup_two_accounts_without_inspector_assignments_and_restore')
             finally:
                 for c in clients.values():c.close()
                 app.state.import_jobs.close()

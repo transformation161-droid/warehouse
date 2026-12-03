@@ -66,6 +66,8 @@ class Passports(unittest.TestCase):
             con.execute('drop trigger site_passport_update')
         self.admin("update records set data=?,version=version+1 where collection='sites' and id='s1'",
                    (json.dumps({'name':'ДЕМО · Старый','code':'','storekeeper':'','pm':''}),))
+        from server.database import Database
+        Database(self.app.state.db.path)  # Reinstate guards before exercising the legacy transition.
         legacy=next(s for s in self.state()['sites'] if s['id']=='s1')
         self.assertEqual(self.change(self.inspector,'sites',{'isArchived':True},'s1',legacy['version']).status_code,200)
         current=next(s for s in self.state()['sites'] if s['id']=='s1')
@@ -117,3 +119,23 @@ class Passports(unittest.TestCase):
         self.assertNotEqual(self.manager.delete('/api/sites/s1').status_code,200)
         self.assertNotEqual(self.inspector.delete('/api/sites/s1').status_code,200)
         self.assertEqual(self.inspector.get('/api/me').json()['role'],'inspector')
+
+
+class PolicyProof(unittest.TestCase):
+    def test_owner_policy_operations_require_fresh_complete_independent_restore_proof(self):
+        import os,time,tempfile
+        from pathlib import Path
+        from server.site_passports import verified_proof
+        from server.pg_backup import BackupError
+        from server.pg_admin import TABLES
+        with self.assertRaises(BackupError) as missing:verified_proof(None)
+        self.assertEqual(missing.exception.code,'PG_SITE_POLICY_BACKUP_REQUIRED')
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/'restore.json'
+            p.write_text(json.dumps({'verified':False,'tables':{}}))
+            with self.assertRaises(BackupError):verified_proof(p)
+            p.write_text(json.dumps({'verified':True,'sessions_revoked':True,'tables':{t:{'count':0,'sha256':'0'*64} for t in TABLES}}))
+            self.assertEqual(len(verified_proof(p)['tables']),16)
+            os.utime(p,(time.time()-3601,time.time()-3601))
+            with self.assertRaises(BackupError) as stale:verified_proof(p)
+            self.assertEqual(stale.exception.code,'PG_SITE_POLICY_BACKUP_STALE')
