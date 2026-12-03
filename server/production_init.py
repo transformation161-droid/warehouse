@@ -54,7 +54,14 @@ def configuration(value):
             if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not IDENT.fullmatch(row['id']) or DEMO.search(row['id']) or row['id'] in ids:raise ValueError('Unique non-demo catalog IDs required')
             fields=model.model_validate({k:v for k,v in row.items() if k!='id'}).model_dump()
             for field,value_text in fields.items():
-                if isinstance(value_text,str) and value_text:text(value_text,500)
+                if isinstance(value_text,str) and value_text:
+                    if collection=='sites' and field=='comment':
+                        text(value_text.replace('\r','').replace('\n',' ').replace('\t',' '),8000)
+                    else:text(value_text,1000 if collection=='sites' and field=='address' else 500)
+                if collection=='sites' and field=='contacts':
+                    for contact in value_text:
+                        for contact_field,contact_value in contact.items():
+                            if contact_value:text(contact_value.replace('\r','').replace('\n',' ').replace('\t',' '),1000 if contact_field=='note' else 120)
             if collection=='sites':
                 if any(not fields[key] for key in ('name','code','storekeeper','pm')):raise ValueError('Required passport fields missing')
                 name=fields['name'].casefold()

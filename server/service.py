@@ -167,9 +167,10 @@ def save_record(con, actor, collection, ident, payload, expected_version):
         if actor['role'] not in ('manager','inspector'):fail('Нет прав на изменение паспорта',403)
         if not archive_only and any(not data[key] for key in ('name','code','storekeeper','pm')):
             fail('Заполните название, код, ФИО кладовщика и руководителя проекта')
-        for row in con.execute("select id,data from records where collection='sites' and id!=?", (ident,)):
-            if json.loads(row['data'])['name'].casefold()==data['name'].casefold():
-                fail('Название объекта уже существует',409)
+        if not archive_only:
+            for row in con.execute("select id,data from records where collection='sites' and id!=?", (ident,)):
+                if json.loads(row['data'])['name'].casefold()==data['name'].casefold():
+                    fail('Название объекта уже существует',409)
     if collection=='inspections':
         from .offline import current_checklist, checklist
         version=checklist(con,data['checklistVersion']) if data['checklistVersion'] else current_checklist(con)

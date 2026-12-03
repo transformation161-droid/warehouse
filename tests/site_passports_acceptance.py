@@ -38,6 +38,7 @@ def run(output):
     checks={};errors=[]
     def passed(name):
         checks[name]=True;print('PASS: '+name,flush=True)
+        (out/'report.json').write_text(json.dumps({'complete':False,'synthetic_only':True,'checks':checks,'browser_errors':errors,'production_touched':False},ensure_ascii=False,indent=2))
     with tempfile.TemporaryDirectory(prefix='release2-synthetic-') as folder,environment() as pg:
         root=Path(folder);previous=root/'previous';export(BASE,previous,'postgresql');assert verify(previous)==BASE
         production=root/'production';export(PRODUCTION,production,'postgresql')
@@ -316,7 +317,7 @@ finally:app.state.import_jobs.close()
                 assert any(f['id']=='rollback-new-safe-finding' for f in state()['findings'])
                 passed('policy_rollback_previous_production_reads_and_writes_new_data_then_reupgrade')
                 legacy_env={k:v for k,v in os.environ.items() if k not in ('KSU_OFFLINE_MODE','KSU_SCHEMA_MODE','KSU_DEPLOYMENT_PROFILE')}
-                legacy_env.update(KSU_INVENTORY_PLAN_ENABLED='off',KSU_TEST_PG_ADMIN_DSN=pg['source']['root'],
+                legacy_env.update(KSU_WRITEOFF_ANALYTICS_ENABLED='off',KSU_INVENTORY_PLAN_ENABLED='off',KSU_TEST_PG_ADMIN_DSN=pg['source']['root'],
                     KSU_TEST_PG_RUNTIME_DSN=pg['source']['runtime'])
                 upstream=subprocess.run([sys.executable,'-m','unittest','-v','tests.test_postgres',
                     'tests.test_offline_release.PostgreSQLRelease','tests.test_viewer.PostgreSQLViewer'],env=legacy_env,
@@ -332,7 +333,7 @@ finally:app.state.import_jobs.close()
             finally:
                 for c in clients.values():c.close()
                 app.state.import_jobs.close()
-    report={'synthetic_only':True,'checks':checks,'browser_errors':errors,'physical_android_tested':False,'production_touched':False}
+    report={'complete':True,'synthetic_only':True,'checks':checks,'browser_errors':errors,'physical_android_tested':False,'production_touched':False}
     (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
     # A compact preview is a contact sheet of actual screenshots, not a mockup.
     images=[]
