@@ -15,7 +15,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from .backup_job import atomic_json
 from .pg_admin import TABLES,fingerprints,initialize,migrate_sqlite
-from .pg_backup import backup_database,restore_database,validate_schema
+from .pg_backup import backup_database,restore_database,validate_schema,BackupError
 from .pg_transport import validate_transport,connect,session_transport
 from .release_schema import checksum,prepare_sqlite
 
@@ -160,7 +160,14 @@ def main():
             if args.output:atomic_json(Path(args.output),result,exclusive=True)
             result={k:v for k,v in result.items() if k!='tables'}
         print(json.dumps(result))
-    except Exception as error:raise SystemExit('Managed PostgreSQL operation refused: '+type(error).__name__+'. Inspect private inputs/target; no automatic retry or overwrite.')
+    except BackupError as error:
+        raise SystemExit('Managed PostgreSQL operation refused: '+error.code+'. '+str(error)) from None
+    except Exception as error:
+        # Untrusted exceptions may embed DSNs, arguments, or backup content.
+        number=getattr(error,'errno',None)
+        diagnostic=type(error).__name__+(' errno='+str(number) if isinstance(number,int) else '')
+        raise SystemExit('Managed PostgreSQL operation refused: '+diagnostic+
+                         '. Inspect private inputs/target; no automatic retry or overwrite.') from None
 
 
 if __name__=='__main__':main()
