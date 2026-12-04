@@ -443,13 +443,41 @@ function Set-ReleaseSitePolicy($Root,$s,[switch]$Rollback) {
     $observed=Invoke-ReleasePolicyCheck $Root $s
     $wanted=if ($Rollback) { 'legacy' } else { 'installed' }
     if ($observed.policy_state -eq $wanted) {
-        Write-Host ('Policies already '+$wanted+'; DDL will not be repeated.')
+        # No DDL: publication has its own final current-backup gate. A code
+        # rollback still needs a current snapshot even if policies are legacy.
+        if ($Rollback) { Ensure-ReleaseCurrentBackup $Root $s } else { Backup-Release $Root $s }
+        Write-Host ('Policies already '+$wanted+'; DDL and policy fingerprint scans will not be repeated.')
         return
     }
+    Backup-Release $Root $s
     $operation=if ($Rollback) { 'rollback-sites' } else { 'upgrade-sites' }
     $directory=Join-Path $Root ('policy-'+[Guid]::NewGuid().ToString('N'))
     $s.stage=$operation;Save-ReleaseState $Root $s
-    Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$s.proofPath,'-OutputDirectory',$directory,'-Image',$s.imageId)
+    try {
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$s.proofPath,'-OutputDirectory',$directory,'-Image',$s.imageId)
+    } catch {
+        # Move the existing stale-backup refresh here instead of scanning the
+        # same live DB immediately before change_policies scans it under lock.
+        # Only a confirmed PRE-DDL data mismatch can refresh/re-enter once.
+        # Never retry a connection/DDL/grant/COMMIT/unknown-outcome failure.
+        $original=$_
+        $failurePath=Join-Path $directory 'site-policy.json'
+        $safeRefresh=$false
+        if (Test-Path -LiteralPath $failurePath) {
+            try {
+                $failure=Get-Content -Raw -Encoding UTF8 -LiteralPath $failurePath | ConvertFrom-Json
+                $ddl=@($failure.completed | Where-Object { $_.stage -like 'ddl.*' -or $_.stage -like 'grants.*' })
+                $safeRefresh=$failure.code -ceq 'PG_SITE_POLICY_BACKUP_NOT_CURRENT' -and
+                    $failure.diagnostic.stage -ceq 'backup.current' -and $failure.rollback_confirmed -eq $true -and
+                    $failure.transaction_committed -is [bool] -and $failure.transaction_committed -eq $false -and $ddl.Count -eq 0
+            } catch { $safeRefresh=$false }
+        }
+        if (-not $safeRefresh) { throw $original }
+        Write-Host 'Pre-DDL snapshot differs from the verified backup; refreshing backup/independent restore once while writes are paused.'
+        Backup-Release $Root $s -Refresh
+        $directory=Join-Path $Root ('policy-'+[Guid]::NewGuid().ToString('N'))
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$s.proofPath,'-OutputDirectory',$directory,'-Image',$s.imageId)
+    }
     $report=Read-ReleasePolicyReport $directory
     if ($report.policy_state -ne $wanted -or $report.status -notin @('verified','already_applied') -or -not $report.business_data_unchanged -or $report.business_tables_verified -ne 16) { Fail-Release 'POLICY_CHANGE_UNCONFIRMED' }
     $s.policyReport=Join-Path $directory 'site-policy.json';Save-ReleaseState $Root $s
@@ -488,7 +516,6 @@ function Rollback-Release($Root,$s) {
     if ($remote -ceq $s.before -and -not $s.published) {
         # An upgrade can commit while subsequent publication is refused. Revert
         # only policies after the same backup/current-state gates; do not send code.
-        Ensure-ReleaseCurrentBackup $Root $s
         Set-ReleaseSitePolicy $Root $s -Rollback
         Write-Host 'Unpublished release cancelled: previous policies verified; no code sent and no business rows restored.'
         return
@@ -497,7 +524,6 @@ function Rollback-Release($Root,$s) {
     Export-ReleaseTree $delivery $s.before (Join-Path $Root 'rollback-source') $s.oldBuild
     Set-ReleasePolicyFields $s
     if ($s.requiredSitePolicy -eq 1) {
-        Ensure-ReleaseCurrentBackup $Root $s
         Set-ReleaseSitePolicy $Root $s -Rollback
         $s.rollbackBackup=$s.backupPath;$s.rollbackBackupStartedAt=$s.backupStartedAt
         Save-ReleaseState $Root $s
@@ -625,7 +651,6 @@ try {
             if ((Get-ReleaseImageId $saved.image) -cne $saved.imageId) { Fail-Release 'IMAGE_CHANGED_RUN_PREPARE' }
             if ($Action -eq 'Upgrade') {
                 Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
-                Ensure-ReleaseCurrentBackup $WorkDirectory $saved
                 Set-ReleaseSitePolicy $WorkDirectory $saved
                 Write-Host 'POLICIES VERIFIED: no code published. Confirm publication separately.'
             } elseif ($Action -eq 'Backup') {

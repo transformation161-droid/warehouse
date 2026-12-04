@@ -23,6 +23,7 @@ from tests.managed_pg_environment import environment
 from tests.pg_environment import docker,unused_port
 from tests.policy_upgrade_probe import PG175,HOST,PRODUCTION
 from tests.test_production_init import approved
+from tests.release_volume_fixture import populate
 
 PINNED='postgres:17-bookworm@sha256:839fbb5a4942a7758dd93e18b42ea5649807491a0545b5eeeb8f0b8bb11857a5'
 
@@ -110,8 +111,15 @@ def run(image,out):
             return combined
         def state():return json.loads((work/'release-state.json').read_text())
         def facts():
-            with psycopg.connect(env['source']['admin']) as con:
+            with psycopg.connect(env['source']['admin'],application_name='ksu-volume-baseline') as con:
                 con.execute('set transaction isolation level repeatable read read only');return fingerprints(con,True)
+        def table_reads():
+            with psycopg.connect(env['source']['admin'],autocommit=True) as con:
+                for _ in range(50):
+                    if not con.execute("select exists(select 1 from pg_stat_activity where application_name='ksu-volume-baseline')").fetchone()[0]:break
+                    time.sleep(.02)
+                con.execute('select pg_stat_clear_snapshot()')
+                return dict(con.execute("select relname,seq_tup_read+idx_tup_fetch from pg_stat_all_tables where schemaname='ksu' and relname in ('audit','records','media')").fetchall())
         def operations():return (root/'operations.txt').read_text().splitlines()
         def api_write_and_read(write=True):
             credentials=json.loads((output/'production/credentials.json').read_text())['accounts']['manager']
@@ -121,7 +129,7 @@ def run(image,out):
                 if csrf:headers['X-CSRF-Token']=csrf
                 raw=json.dumps(payload).encode() if payload is not None else None
                 if raw:headers['Content-Type']='application/json'
-                return json.loads(opener.open(urllib.request.Request(origin+path,data=raw,headers=headers),timeout=15).read())
+                return json.loads(opener.open(urllib.request.Request(origin+path,data=raw,headers=headers),timeout=60).read())
             login=request('/api/login',{'username':credentials['username'],'password':credentials['password']})
             if write:
                 request('/api/changes',{'mutationId':uuid4().hex,'changes':[{'collection':'findings','id':'after-publish','expectedVersion':0,
@@ -141,9 +149,21 @@ def run(image,out):
                 assert con.info.server_version==170005
                 con.execute((old/'server/postgres/005_inventory_count.sql').read_text())
             cli('admin','init-production','--source','/setup.json','--output','/output/production')
+            credentials=json.loads((output/'production/credentials.json').read_text())['accounts']
+            volume=populate(env['source']['admin'],credentials['manager']['id'])
+            print('Synthetic release volume: '+json.dumps(volume),flush=True)
             start_app(PRODUCTION);baseline=facts()
             # Actual Prepare -> real backup -> independent protected local PG restore.
+            reads_before=table_reads()
             action('Prepare');assert state()['stage']=='prepared'
+            reads_after=table_reads()
+            prepare_reads={t:reads_after[t]-reads_before[t] for t in reads_before}
+            assert all(0<=n<100 for n in prepare_reads.values()), 'Prepare read full business contents: '+str(prepare_reads)
+            volume['prepare_tuple_reads']=prepare_reads
+            ready=json.loads(Path(state()['readinessPath']).read_text())
+            assert ready['fingerprints_computed'] is False and ready['tables_accessible']==16 and ready['rollback_confirmed']
+            assert 'tables' not in ready
+            assert not any(step['stage'].startswith('readiness.fingerprints') for step in ready['completed'])
             action('Backup',paused=True)
             saved=state();proof=json.loads(Path(saved['proofPath']).read_text())
             assert proof['verified'] and proof['sessions_revoked'] and proof['tables']==baseline and len(baseline)==16
@@ -171,7 +191,11 @@ def run(image,out):
                 assert facts()==baseline
             assert 'SITE_POLICIES_NOT_INSTALLED' in action('Publish',expected=1,paused=True,confirm=True)
             assert git(remote,'rev-parse','master')==before
+            before_upgrade_verifies=operations().count('verify')
             action('Upgrade',paused=True);action('Upgrade',paused=True)
+            assert operations().count('verify')==before_upgrade_verifies, 'Duplicate pre-upgrade full scan'
+            ready=json.loads(Path(state()['policyReport']).read_text())
+            assert ready['business_tables_verified']==16 and ready['business_data_unchanged']
             saved=state();assert saved['backupHash']==backup_hash and saved['proofHash']==proof_hash
             assert operations().count('backup')==operations().count('restore')==1
             assert operations().count('upgrade-sites')==2  # one refused, one committed, third skips DDL.
@@ -191,7 +215,8 @@ def run(image,out):
             assert git(remote,'rev-parse','master^{tree}')==git(repo,'rev-parse',before+'^{tree}')
             start_app(PRODUCTION);api_write_and_read(False)
             assert facts()==after_new_write
-            result={'synthetic_only':True,'production_contacted':False,'server_version':170005,'source_sha':sha,
+            result={'synthetic_only':True,'production_contacted':False,'server_version':170005,'source_sha':sha,'volume':volume,
+                'prepare_has_no_fingerprints':True,'no_redundant_pre_upgrade_full_scan':True,
                 'actual_owner_main':True,'actual_owner_scripts':True,'prepare_readonly_admin_and_backup_readiness':True,
                 'actual_backup_and_independent_restore_all_16':True,'blocked_advisory_and_safe_resume':True,
                 'publish_refused_before_policies':True,'unpublished_policy_only_rollback':True,'verified_snapshot_and_proof_reused':True,'prior_candidate_backup_import':True,'prior_checkpoint_metadata_fixture':True,'idempotent_upgrade':True,
