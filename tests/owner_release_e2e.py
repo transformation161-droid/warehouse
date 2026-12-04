@@ -64,6 +64,11 @@ def run(image,out):
         port=unused_port();origin='https://127.0.0.1:'+str(port)
         context=ssl.create_default_context(cafile=str(env['pki']/'cert.pem'))
         logs=[];work=root/'release'
+        def server_signals():
+            raw=docker('logs',env['network']+'-source',capture_output=True,text=True)
+            data=raw.stdout+raw.stderr
+            signals=('idle-in-transaction timeout','transaction timeout','statement timeout','No space left on device','out of memory','Connection reset by peer','Broken pipe')
+            return {phrase:data.count(phrase) for phrase in signals}
         def cli(role,op,*args,input=None):
             call=docker('run','--rm','-i','--user',f'{os.getuid()}:{os.getgid()}',*common,
                 '--env-file',str(root/(role+'.env')),'-v',str(config)+':/setup.json:ro','-v',str(output)+':/output',
@@ -94,6 +99,7 @@ def run(image,out):
             args=['pwsh','-NoProfile','-File','tests/owner_release_e2e.ps1','-Kit',str(kit),'-TestRoot',str(root),'-TestAction',name,
                   '-TestWorkDirectory',str(work),'-TestRepository',str(repo),'-TestRemote',str(remote),'-TestOrigin',origin,'-TestSha',sha,'-TestNetwork',env['network'],
                   '-TestCa',str(env['pki']/'cert.pem'),*(['-Paused'] if paused else []),*(['-Confirm'] if confirm else [])]
+            events_before=server_signals()
             call=subprocess.run(args,capture_output=True,text=True,timeout=360)
             combined=call.stdout+call.stderr;logs.append(combined)
             secrets=[*env['passwords'].values(),conninfo_to_dict(env['source']['root'])['password']]
@@ -110,7 +116,14 @@ def run(image,out):
             if (call.returncode==0)!=(expected==0):
                 # PS fixed error codes only; never dump private input or Docker inspect.
                 lines=[line for line in combined.splitlines() if 'KSU_RELEASE_' in line or 'SAFE POLICY DIAGNOSTIC:' in line or 'SYNTHETIC_TOOL_REFUSED:' in line]
-                raise AssertionError(name+' unexpected exit '+str(call.returncode)+'; '+str(lines[-5:]))
+                latest=sorted(work.rglob('site-policy.json'),key=lambda f:f.stat().st_mtime,reverse=True)
+                safe={'action':name,'server_signal_delta':{key:value-events_before[key] for key,value in server_signals().items()}}
+                if latest:
+                    report=json.loads(latest[0].read_text())
+                    safe.update({key:report.get(key) for key in ('code','stage','diagnostic','timeouts','rollback_confirmed','transaction_committed')})
+                    safe['last_completed']=report.get('completed',[])[-6:]
+                (out/'owner-failure-safe.json').write_text(json.dumps(safe,indent=2))
+                raise AssertionError(name+' unexpected exit '+str(call.returncode)+'; '+str(lines[-5:])+'; safe server context: '+json.dumps(safe))
             return combined
         def state():return json.loads((work/'release-state.json').read_text())
         def facts():
