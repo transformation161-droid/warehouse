@@ -31,3 +31,13 @@ class Diagnostics(unittest.TestCase):
             data=json.loads(out.read_text());self.assertEqual(data['stage'],'fingerprints.before.media')
             self.assertEqual(data['status'],'refused');self.assertFalse(data['transaction_committed'])
             self.assertNotIn('PRIVATE',out.read_text())
+
+    def test_libpq_startup_without_sqlstate_has_safe_classification(self):
+        from psycopg import OperationalError
+        for message,reason in [('password authentication failed','AUTHENTICATION_REFUSED'),
+                               ('too many connections for role','CONNECTION_LIMIT'),
+                               ('SSL certificate verify failed','TLS_CERTIFICATE_REFUSED')]:
+            safe=PolicyFailure('PG_SITE_OPERATION_REFUSED','connect.admin',OperationalError(message+' DSN password=SECRET corporate data'))
+            self.assertEqual(safe.diagnostic['reason'],reason)
+            self.assertIsNone(safe.diagnostic['sqlstate'])
+            self.assertNotIn('SECRET',str(safe));self.assertNotIn('corporate',str(safe))

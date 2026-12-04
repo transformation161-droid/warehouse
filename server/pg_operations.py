@@ -11,7 +11,24 @@ REASONS={'55P03':'LOCK_NOT_AVAILABLE','40P01':'DEADLOCK','57014':'STATEMENT_CANC
  '53200':'SERVER_MEMORY_LIMIT','53100':'SERVER_DISK_LIMIT','42501':'INSUFFICIENT_PRIVILEGE',
  '25006':'READ_ONLY_TARGET','42P01':'REQUIRED_OBJECT_MISSING','3F000':'REQUIRED_SCHEMA_MISSING',
  '57P01':'SERVER_SHUTDOWN','57P02':'SERVER_CRASH_SHUTDOWN','57P03':'SERVER_NOT_READY',
- '28P01':'AUTHENTICATION_REFUSED','28000':'AUTHENTICATION_REFUSED'}
+ '28P01':'AUTHENTICATION_REFUSED','28000':'AUTHENTICATION_REFUSED',
+ '08000':'CONNECTION_EXCEPTION','08001':'CONNECTION_NOT_ESTABLISHED','08003':'CONNECTION_DOES_NOT_EXIST',
+ '08004':'CONNECTION_REJECTED','08006':'CONNECTION_FAILURE','08P01':'PROTOCOL_VIOLATION'}
+
+# libpq sometimes exposes no SQLSTATE for connection startup/FATAL errors.
+# Match only fixed observable phrases; never retain or print the exception text.
+def client_reason(error,stage):
+    message=str(error).lower()
+    for phrase,reason in (
+        ('password authentication failed','AUTHENTICATION_REFUSED'),
+        ('too many connections','CONNECTION_LIMIT'),
+        ('remaining connection slots','CONNECTION_LIMIT'),
+        ('certificate verify failed','TLS_CERTIFICATE_REFUSED'),
+        ('server does not support ssl','TLS_NOT_SUPPORTED'),
+        ('could not translate host name','NAME_RESOLUTION_REFUSED')):
+        if phrase in message:return reason
+    return 'CONNECTION_NOT_ESTABLISHED_UNCLASSIFIED' if stage.startswith('connect') else 'CONNECTION_OR_CLIENT_INTERRUPTED_UNCLASSIFIED'
+
 
 
 class PolicyFailure(BackupError):
@@ -24,7 +41,7 @@ class PolicyFailure(BackupError):
             reason=REASONS.get(state)
         if reason is None:
             if kind=='OperationalError' and state is None:
-                reason='CONNECTION_NOT_ESTABLISHED_UNCLASSIFIED' if stage.startswith('connect') else 'CONNECTION_OR_CLIENT_INTERRUPTED_UNCLASSIFIED'
+                reason=client_reason(error,stage)
             else:reason='DATABASE_OPERATION_REFUSED' if state else 'LOCAL_OR_POLICY_CHECK_REFUSED'
 
         self.diagnostic={'stage':stage,'error_type':kind,'sqlstate':state,'reason':reason}

@@ -72,7 +72,7 @@ def run(image,out):
         def start_app(build):
             docker('rm','-f',app_name,check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             (env['pki']/'key.pem').chmod(0o644)  # Synthetic HTTPS key only, never corporate material.
-            code="import os,uvicorn;from server.app import create_app;uvicorn.run(create_app('postgresql',os.environ['TEST_ORIGIN'],False),host='0.0.0.0',port=8000,ssl_certfile='/tls/cert.pem',ssl_keyfile='/tls/key.pem',log_level='error')"
+            code="import os,uvicorn;from server.app import create_app;uvicorn.run(create_app('postgresql',os.environ['TEST_ORIGIN'],True),host='0.0.0.0',port=8000,ssl_certfile='/tls/cert.pem',ssl_keyfile='/tls/key.pem',log_level='error')"
             docker('run','-d','--name',app_name,*common,'--env-file',str(root/'runtime.env'),
                 '--tmpfs','/work:rw,nosuid,nodev,uid=10001,gid=10001,size=64m','-p',f'127.0.0.1:{port}:8000',
                 '-e','TEST_ORIGIN='+origin,'-e','KSU_RELEASE_BUILD_SHA='+build,'-e','KSU_WORK_DIR=/work',

@@ -174,6 +174,15 @@ def run(image,out):
             assert again['already_applied'] and facts()==original
             assert not any(step['stage']=='ddl.policy' for step in json.loads((output/'retry.json').read_text())['completed'])
             result['cases']['real_lost_commit_reply_detected_and_retry_does_not_repeat_ddl']={'passed':True}
+            with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
+                raw.execute('alter role ksu_admin connection limit 0')
+            refusal=command('admin','check-sites','--role','admin','--output','/output/limit.json')
+            limit=json.loads((output/'limit.json').read_text())
+            assert refusal.returncode!=0 and limit['diagnostic']['stage']=='connect.admin'
+            assert limit['diagnostic']['reason']=='CONNECTION_LIMIT'
+            with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
+                raw.execute('alter role ksu_admin connection limit -1')
+            result['cases']['connection_limit_detected_before_maintenance']={'passed':True}
             # A marker that merely returns 1 must not hide an unrecognized partial catalog.
             with psycopg.connect(env['source']['admin']) as raw:
                 raw.execute("create or replace function ksu.site_passport_version() returns integer language sql immutable as $$ select 1+0 $$")
