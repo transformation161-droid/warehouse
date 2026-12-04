@@ -124,6 +124,11 @@ def run(image,out):
             result['cases']['same_profile_and_image_upgrade_without_contention']={'passed':True}
             # The new operations inspect real committed catalog state and actual
             # privileges before every retry. A lost COMMIT reply is a genuine wire fault.
+            with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
+                raw.execute("alter role ksu_backup set default_transaction_read_only=on")
+            backup_ready=ok('backup','check-sites','--role','backup','--output','/output/backup-ready.json')
+            assert backup_ready['readiness_verified']
+            result['cases']['backup_role_default_readonly_supported']={'passed':True}
             current=ok('admin','check-sites','--role','admin','--output','/output/check.json')
             assert current['readiness_verified'] and current['policy_state']=='installed'
             new=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/noop.json')

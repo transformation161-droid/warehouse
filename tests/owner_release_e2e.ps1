@@ -37,6 +37,7 @@ function Invoke-ReleaseOwnerTool($Tool,[string[]]$Arguments) {
     [IO.File]::AppendAllText((Join-Path $TestRoot 'operations.txt'),$operation+[Environment]::NewLine)
     try { & (Join-Path $Kit ('owner-tools/'+$Tool)) @Arguments | Out-Null }
     catch {
+        Write-Host ('SYNTHETIC_TOOL_REFUSED: '+$Tool+'; type='+$_.Exception.GetBaseException().GetType().Name+'; line='+$_.InvocationInfo.ScriptLineNumber)
         $reason='NATIVE_FAILED'
         if ($_.Exception.Message -match 'PG_SITE_[A-Z_]+|PG_BACKUP_NOT_CURRENT') {
             $reason=$Matches[0]

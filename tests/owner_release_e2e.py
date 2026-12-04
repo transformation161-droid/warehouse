@@ -33,7 +33,7 @@ def run(image,out):
     docker('pull',PG175,stdout=subprocess.DEVNULL);docker('pull',PINNED,stdout=subprocess.DEVNULL)
     with environment(amvera=True,image=PG175) as env:
         root=env['root'];root.chmod(0o700)
-        kit=root/'kit';kit.mkdir();old=root/'old';export(PRODUCTION,old,'postgresql')
+        kit=root/'kit';kit.mkdir();old=root/'old';export(PRODUCTION,old,'postgresql');old.chmod(0o755)  # Public code mounted for container UID 10001.
         export(sha,kit/'app-source','postgresql');assert verify(kit/'app-source')==sha
         tools=kit/'owner-tools';tools.mkdir()
         for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
@@ -105,7 +105,7 @@ def run(image,out):
             assert not any(v in combined for v in secrets),'Secret leaked in actual owner script output'
             if (call.returncode==0)!=(expected==0):
                 # PS fixed error codes only; never dump private input or Docker inspect.
-                lines=[line for line in combined.splitlines() if 'KSU_RELEASE_' in line or 'SAFE POLICY DIAGNOSTIC:' in line]
+                lines=[line for line in combined.splitlines() if 'KSU_RELEASE_' in line or 'SAFE POLICY DIAGNOSTIC:' in line or 'SYNTHETIC_TOOL_REFUSED:' in line]
                 raise AssertionError(name+' unexpected exit '+str(call.returncode)+'; '+str(lines[-5:]))
             return combined
         def state():return json.loads((work/'release-state.json').read_text())

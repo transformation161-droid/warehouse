@@ -92,7 +92,7 @@ def _capabilities(con,trace,role):
                 try:role_properties(con,name)
                 except ValueError:raise PolicyFailure('PG_SITE_ROLE_PRIVILEGES','privileges.'+name,reason='UNSAFE_ROLE_PROPERTIES') from None
         validate_schema(con)
-        if con.execute("select pg_is_in_recovery() or current_setting('default_transaction_read_only')::boolean").fetchone()[0]:
+        if con.execute("select pg_is_in_recovery() or (%s='admin' and current_setting('default_transaction_read_only')::boolean)",(role,)).fetchone()[0]:
             raise PolicyFailure('PG_SITE_READ_ONLY_TARGET','privileges',reason='WRITABLE_PRIMARY_REQUIRED')
         if con.execute("select pg_get_userbyid(nspowner) from pg_namespace where nspname='ksu'").fetchone()[0]!='ksu_admin':
             raise PolicyFailure('PG_SITE_OWNERSHIP_REQUIRED','privileges',reason='SCHEMA_OWNER_MISMATCH')
