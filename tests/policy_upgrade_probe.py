@@ -47,6 +47,7 @@ def run(image,out):
         config=root/'private-config.json';config.write_text(json.dumps(approved()))
         output=root/'output';output.mkdir()
         proxy='ksu-policy-ingress-'+uuid4().hex[:8]
+        control=root/'control';control.mkdir()
         common=['--user',f'{os.getuid()}:{os.getgid()}','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
                 '--tmpfs','/tmp:rw,nosuid,nodev,size=128m','-v',str(env['pki'])+':/tls:ro','-v',str(output)+':/output',
                 '-v',str(legacy)+':/legacy:ro','-v',str(prior)+':/prior:ro','-v',str(config)+':/input/config.json:ro']
@@ -68,7 +69,7 @@ def run(image,out):
                 return fingerprints(con,True)
         try:
             docker('run','-d','--pull','never','--name',proxy,'--network',env['network'],'--network-alias',HOST,*common,
-                '-v',str(Path('tests/amvera_tls_proxy.py').resolve())+':/test/proxy.py:ro','--entrypoint','python',image,'/test/proxy.py',stdout=subprocess.DEVNULL)
+                '-v',str(Path('tests/policy_tls_proxy.py').resolve())+':/test/proxy.py:ro','-v',str(control)+':/test-control','--entrypoint','python',image,'/test/proxy.py',stdout=subprocess.DEVNULL)
             # Retry a read-only readiness probe only while the synthetic ingress starts.
             for _ in range(50):
                 call=command('owner','probe','--role','bootstrap')
@@ -115,12 +116,59 @@ def run(image,out):
             assert good['business_data_unchanged'] and facts()==original
             with psycopg.connect(env['source']['admin']) as con:result['contracts']['installed-inventory']=metadata(con)
             result['cases']['same_profile_and_image_upgrade_without_contention']={'passed':True}
+            # The new operations inspect real committed catalog state and actual
+            # privileges before every retry. A lost COMMIT reply is a genuine wire fault.
+            current=ok('admin','check-sites','--role','admin','--output','/output/check.json')
+            assert current['readiness_verified'] and current['policy_state']=='installed'
+            new=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/noop.json')
+            assert new['status']=='already_applied'
+            ok('admin','rollback-sites','--source','/output/restore.json','--output','/output/down.json')
+            for lock_kind in ('advisory','table'):
+                with psycopg.connect(env['source']['admin']) as holder:
+                    holder.execute('select pg_advisory_xact_lock(170009)' if lock_kind=='advisory' else 'select * from ksu.records')
+                    failed=command('admin','upgrade-sites','--source','/output/restore.json','--output','/output/failed-'+lock_kind+'.json')
+                    assert failed.returncode!=0
+                    diagnostic=json.loads((output/('failed-'+lock_kind+'.json')).read_text())
+                    assert diagnostic['diagnostic']['stage']=='locks.'+('advisory' if lock_kind=='advisory' else 'tables')
+                    assert diagnostic['diagnostic']['reason'] in ('APPLICATION_WRITE_LOCK_BUSY','LOCK_NOT_AVAILABLE')
+                    if lock_kind=='table':assert diagnostic['diagnostic']['sqlstate']=='55P03'
+                    assert 'password' not in failed.stderr.lower() and 'PRIVATE' not in failed.stderr
+                assert facts()==original
+                assert ok('admin','site-policy-state','--role','admin')['policy_state']=='legacy'
+                result['cases']['new_'+lock_kind+'_refusal_has_stage_and_unchanged_legacy_state']={'passed':True}
+            # Real server-side DDL failures are injected only in the disposable cluster.
+            for tag,stage in [('CREATE FUNCTION','ddl.policy'),('GRANT','grants.runtime')]:
+                with psycopg.connect(env['source']['root']) as raw:
+                    raw.execute("""create function public.ksu_test_reject_ddl() returns event_trigger language plpgsql as $$
+                    begin if current_user='ksu_admin' then raise exception 'PRIVATE_SENTINEL_NOT_FOR_LOGS' using errcode='42501';end if;end $$""")
+                    raw.execute("create event trigger ksu_test_reject_ddl on ddl_command_start when tag in ('"+tag+"') execute function public.ksu_test_reject_ddl()")
+                failed=command('admin','upgrade-sites','--source','/output/restore.json','--output','/output/ddl-failure.json')
+                assert failed.returncode!=0 and 'PRIVATE_SENTINEL' not in failed.stderr
+                diagnostic=json.loads((output/'ddl-failure.json').read_text())
+                assert diagnostic['diagnostic']['stage']==stage,diagnostic['diagnostic']
+                assert diagnostic['diagnostic']['sqlstate']=='42501'
+                assert diagnostic['rollback_confirmed'] and facts()==original
+                with psycopg.connect(env['source']['root']) as raw:
+                    raw.execute('drop event trigger ksu_test_reject_ddl');raw.execute('drop function public.ksu_test_reject_ddl()')
+                result['cases']['new_'+stage+'_atomic_rollback_and_safe_sqlstate']={'passed':True}
+            (control/'drop-commit').touch()
+            failed=command('admin','upgrade-sites','--source','/output/restore.json','--output','/output/lost-commit.json')
+            assert failed.returncode!=0 and not (control/'drop-commit').exists()
+            lost=json.loads((output/'lost-commit.json').read_text())
+            assert lost['diagnostic']['stage']=='transaction.commit' and lost['transaction_committed'] is None
+            assert facts()==original
+            assert ok('admin','site-policy-state','--role','admin')['policy_state']=='installed'
+            again=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/retry.json')
+            assert again['already_applied'] and facts()==original
+            assert not any(step['stage']=='ddl.policy' for step in json.loads((output/'retry.json').read_text())['completed'])
+            result['cases']['real_lost_commit_reply_detected_and_retry_does_not_repeat_ddl']={'passed':True}
             # Additional no-inventory contract is generated on an empty independent target.
             with psycopg.connect(env['source']['admin']) as con:
                 con.execute("drop function ksu.inventory_count_version()")
                 from server.pg_admin import ROOT
                 con.execute((ROOT/'server/postgres/006_site_passports.sql').read_text())
                 result['contracts']['installed-no-inventory']=metadata(con)
+            result['server_image']=docker('image','inspect',PG175,'--format','{{index .RepoDigests 0}}',capture_output=True,text=True).stdout.strip()
             (out/'probe.json').write_text(json.dumps(result,indent=2))
             print(json.dumps(result,indent=2))
             return result

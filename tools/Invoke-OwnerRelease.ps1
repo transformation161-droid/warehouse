@@ -480,13 +480,6 @@ function Publish-Release($Root,$s) {
     $s.published=$s.commit;Save-ReleaseState $Root $s
 }
 function Rollback-Release($Root,$s) {
-    Set-ReleasePolicyFields $s
-    if ($s.requiredSitePolicy -eq 1) {
-        Ensure-ReleaseCurrentBackup $Root $s
-        Set-ReleaseSitePolicy $Root $s -Rollback
-        $s.rollbackBackup=$s.backupPath;$s.rollbackBackupStartedAt=$s.backupStartedAt
-        Save-ReleaseState $Root $s
-    }
     $s.stage='rollback';Save-ReleaseState $Root $s
     $delivery=Join-Path $Root 'delivery'
     Invoke-ReleaseGit $delivery @('fetch','origin') | Out-Null
@@ -494,6 +487,13 @@ function Rollback-Release($Root,$s) {
     if ($s.rollback -and $remote -eq $s.rollback) { Write-Host 'Rollback code already sent.';return }
     if ($remote -cne $s.commit) { Fail-Release 'REMOTE_ADVANCED' }
     Export-ReleaseTree $delivery $s.before (Join-Path $Root 'rollback-source') $s.oldBuild
+    Set-ReleasePolicyFields $s
+    if ($s.requiredSitePolicy -eq 1) {
+        Ensure-ReleaseCurrentBackup $Root $s
+        Set-ReleaseSitePolicy $Root $s -Rollback
+        $s.rollbackBackup=$s.backupPath;$s.rollbackBackupStartedAt=$s.backupStartedAt
+        Save-ReleaseState $Root $s
+    }
     $backupValid=$false
     if ($s.rollbackBackup -and (Test-Path -LiteralPath $s.rollbackBackup)) {
         Get-ReleaseBackupPackage $s.rollbackBackup | Out-Null
@@ -518,7 +518,7 @@ function Rollback-Release($Root,$s) {
     Write-Host 'Previous code sent; current PostgreSQL data was not replaced.'
 }
 
-if ($LibraryOnly) { return }
+function Invoke-OwnerReleaseMain {
 $preferences=Join-Path $env:LOCALAPPDATA 'INSTRAKT/owner-release-preferences.json'
 $lock=$null
 try {
@@ -636,3 +636,8 @@ try {
     Write-Error ($Action+'/'+$stage+': '+$code+$safeDetail+'. State and private outputs retained; repeat the same action after correction. No automatic deployment or reset.') -ErrorAction Continue
     exit 1
 } finally { if ($lock) { $lock.Dispose() } }
+
+}
+
+if ($LibraryOnly) { return }
+Invoke-OwnerReleaseMain
