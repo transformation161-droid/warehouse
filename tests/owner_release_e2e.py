@@ -59,7 +59,7 @@ def run(image,out):
         proxy='owner-ingress-'+uuid4().hex[:8];app_name='owner-app-'+uuid4().hex[:8]
         port=unused_port();origin='https://127.0.0.1:'+str(port)
         context=ssl.create_default_context(cafile=str(env['pki']/'cert.pem'))
-        logs=[]
+        logs=[];work=root/'release'
         def cli(role,op,*args,input=None):
             call=docker('run','--rm','-i','--user',f'{os.getuid()}:{os.getgid()}',*common,
                 '--env-file',str(root/(role+'.env')),'-v',str(config)+':/setup.json:ro','-v',str(output)+':/output',
@@ -88,7 +88,7 @@ def run(image,out):
             raise AssertionError('Actual synthetic HTTPS application did not become ready')
         def action(name,expected=0,paused=False,confirm=False):
             args=['pwsh','-NoProfile','-File','tests/owner_release_e2e.ps1','-Kit',str(kit),'-TestRoot',str(root),'-TestAction',name,
-                  '-TestRepository',str(repo),'-TestRemote',str(remote),'-TestOrigin',origin,'-TestSha',sha,'-TestNetwork',env['network'],
+                  '-TestWorkDirectory',str(work),'-TestRepository',str(repo),'-TestRemote',str(remote),'-TestOrigin',origin,'-TestSha',sha,'-TestNetwork',env['network'],
                   '-TestCa',str(env['pki']/'cert.pem'),*(['-Paused'] if paused else []),*(['-Confirm'] if confirm else [])]
             call=subprocess.run(args,capture_output=True,text=True,timeout=360)
             combined=call.stdout+call.stderr;logs.append(combined)
@@ -108,7 +108,7 @@ def run(image,out):
                 lines=[line for line in combined.splitlines() if 'KSU_RELEASE_' in line or 'SAFE POLICY DIAGNOSTIC:' in line]
                 raise AssertionError(name+' unexpected exit '+str(call.returncode)+'; '+str(lines[-5:]))
             return combined
-        def state():return json.loads((root/'release/release-state.json').read_text())
+        def state():return json.loads((work/'release-state.json').read_text())
         def facts():
             with psycopg.connect(env['source']['admin']) as con:
                 con.execute('set transaction isolation level repeatable read read only');return fingerprints(con,True)
@@ -149,6 +149,20 @@ def run(image,out):
             assert proof['verified'] and proof['sessions_revoked'] and proof['tables']==baseline and len(baseline)==16
             assert operations().count('backup')==operations().count('restore')==1
             backup_hash=saved['backupHash'];proof_hash=saved['proofHash']
+            # Metadata for the owner's prior unpublished e733 checkpoint; the backup
+            # and independent restore above are real, not a forged proof.
+            prior=root/'prior-unpublished-checkpoint';prior.mkdir(mode=0o700)
+            previous=dict(saved,sha='e733af976cabddea52a2b4f548fbc92a49f93aae')
+            (prior/'release-state.json').write_text(json.dumps(previous))
+            preferences=root/'local-app-data/INSTRAKT/owner-release-preferences.json'
+            preferences.write_text(json.dumps({'workDirectory':str(prior),'backupEnv':str(root/'backup.env')}))
+            old_state_hash=hashlib.sha256((work/'release-state.json').read_bytes()).hexdigest();old_work=work
+            work=root/'release-next-candidate'
+            action('Prepare')
+            assert state()['backupReusedFrom']==previous['sha']
+            assert state()['backupHash']==backup_hash and state()['proofHash']==proof_hash
+            assert hashlib.sha256((old_work/'release-state.json').read_bytes()).hexdigest()==old_state_hash
+            assert operations().count('backup')==operations().count('restore')==1
             # No blind retry or bypassing the policy gate after a genuine refused transaction.
             with psycopg.connect(env['source']['admin']) as holder:
                 holder.execute('select pg_advisory_xact_lock(170009)')
@@ -180,7 +194,7 @@ def run(image,out):
             result={'synthetic_only':True,'production_contacted':False,'server_version':170005,'source_sha':sha,
                 'actual_owner_main':True,'actual_owner_scripts':True,'prepare_readonly_admin_and_backup_readiness':True,
                 'actual_backup_and_independent_restore_all_16':True,'blocked_advisory_and_safe_resume':True,
-                'publish_refused_before_policies':True,'unpublished_policy_only_rollback':True,'verified_snapshot_and_proof_reused':True,'idempotent_upgrade':True,
+                'publish_refused_before_policies':True,'unpublished_policy_only_rollback':True,'verified_snapshot_and_proof_reused':True,'prior_candidate_backup_import':True,'prior_checkpoint_metadata_fixture':True,'idempotent_upgrade':True,
                 'actual_git_publish_and_revert_local_bare_only':True,'real_https_old_new_old_application':True,
                 'new_data_survives_code_and_policy_rollback':True,'secrets_in_logs':False,
                 'native_windows_docker_e2e_tested':False,

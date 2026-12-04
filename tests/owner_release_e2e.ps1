@@ -1,6 +1,6 @@
 # CI only. Actual owner main/scripts; adapters reach only disposable TLS/PG and local bare Git.
 param([string]$Kit,[string]$TestAction,[string]$TestRoot,[string]$TestRepository,[string]$TestRemote,
-      [string]$TestOrigin,[string]$TestSha,[string]$TestNetwork,[string]$TestCa,[switch]$Paused,[switch]$Confirm)
+      [string]$TestWorkDirectory,[string]$TestOrigin,[string]$TestSha,[string]$TestNetwork,[string]$TestCa,[switch]$Paused,[switch]$Confirm)
 $ErrorActionPreference='Stop'
 $env:LOCALAPPDATA=Join-Path $TestRoot 'local-app-data'
 . (Join-Path $Kit 'owner-tools/Invoke-OwnerRelease.ps1') -LibraryOnly
@@ -49,5 +49,5 @@ function Invoke-ReleaseOwnerTool($Tool,[string[]]$Arguments) {
 $Action=$TestAction;$SourceDirectory=Join-Path $Kit 'app-source';$ExpectedSha=''
 $ExpectedProductionSha='1f484d0a89d93d71f02134008dada42f7197207f'
 $Repository=$TestRepository;$Origin=$TestOrigin;$BackupEnv=Join-Path $TestRoot 'backup.env';$AdminEnv=Join-Path $TestRoot 'admin.env'
-$WorkDirectory=Join-Path $TestRoot 'release';$WritesPaused=$Paused;$ConfirmDeployment=$Confirm
+$WorkDirectory=$TestWorkDirectory;$WritesPaused=$Paused;$ConfirmDeployment=$Confirm
 Invoke-OwnerReleaseMain

@@ -98,7 +98,7 @@ def run(image,out):
             assert restored['tables']==original and len(original)==16
             # This SELECT succeeds while another session owns the application advisory lock.
             for timeout_name in ('statement_timeout','transaction_timeout'):
-                with psycopg.connect(env['source']['root'],autocommit=True) as control:
+                with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database']),autocommit=True) as control:
                     control.execute("alter role ksu_admin set "+timeout_name+"='400ms'")
                 with psycopg.connect(env['source']['admin'],autocommit=True) as holder:
                     holder.execute('select pg_advisory_lock(170009)')
@@ -114,7 +114,7 @@ def run(image,out):
                     assert budget['code']=='PG_SITE_TIMEOUT_BUDGET' and budget['diagnostic']['stage']=='session'
                     assert budget['diagnostic']['reason']=='INHERITED_MAINTENANCE_BUDGET_TOO_SMALL'
                     result['cases']['new_preflight_'+timeout_name+'_budget']={'passed':True}
-                with psycopg.connect(env['source']['root'],autocommit=True) as control:control.execute("alter role ksu_admin reset "+timeout_name)
+                with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database']),autocommit=True) as control:control.execute("alter role ksu_admin reset "+timeout_name)
                 assert facts()==original
                 with psycopg.connect(env['source']['admin']) as con:
                     assert con.execute("select to_regprocedure('ksu.site_passport_version()')").fetchone()[0] is None
@@ -144,7 +144,7 @@ def run(image,out):
                 result['cases']['new_'+lock_kind+'_refusal_has_stage_and_unchanged_legacy_state']={'passed':True}
             # Real server-side DDL failures are injected only in the disposable cluster.
             for tag,stage in [('CREATE FUNCTION','ddl.policy'),('GRANT','grants.runtime')]:
-                with psycopg.connect(env['source']['root']) as raw:
+                with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
                     raw.execute("""create function public.ksu_test_reject_ddl() returns event_trigger language plpgsql as $ksu$
                     begin raise exception 'PRIVATE_SENTINEL_NOT_FOR_LOGS' using errcode='42501';end $ksu$""")
                     raw.execute("create event trigger ksu_test_reject_ddl on ddl_command_start when tag in ('"+tag+"') execute function public.ksu_test_reject_ddl()")
@@ -155,7 +155,7 @@ def run(image,out):
                 assert diagnostic['diagnostic']['stage']==stage,diagnostic['diagnostic']
                 assert diagnostic['diagnostic']['sqlstate']=='42501'
                 assert diagnostic['rollback_confirmed'] and facts()==original
-                with psycopg.connect(env['source']['root']) as raw:
+                with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
                     raw.execute('drop event trigger ksu_test_reject_ddl');raw.execute('drop function public.ksu_test_reject_ddl()')
                 result['cases']['new_'+stage+'_atomic_rollback_and_safe_sqlstate']={'passed':True}
             (control/'drop-commit').touch()
