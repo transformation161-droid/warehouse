@@ -5,6 +5,46 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [string]$Image='ksu-managed:rc'
 )
+# Write only Access (DACL). Never mark Owner, Group or Audit/SACL as modified.
+# Kept identical in the three standalone owner scripts: no extra delivery dependency.
+function Set-PrivateDirectoryDacl([string]$Path) {
+    try {
+        $full=[IO.Path]::GetFullPath($Path)
+        $directory=New-Object IO.DirectoryInfo($full)
+        if (-not $directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Regular private directory required.'
+        }
+        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl=New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            $sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            # .NET Framework / Windows PowerShell 5.1 persists modified Access only.
+            [IO.Directory]::SetAccessControl($full,$acl)
+            $actual=[IO.Directory]::GetAccessControl($full,[Security.AccessControl.AccessControlSections]::Access)
+        } else {
+            # The equivalent .NET API on PowerShell 7; Windows only.
+            [IO.FileSystemAclExtensions]::SetAccessControl($directory,$acl)
+            $actual=[IO.FileSystemAclExtensions]::GetAccessControl($directory,[Security.AccessControl.AccessControlSections]::Access)
+        }
+        $rules=@($actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+        if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne 1) { throw 'Private DACL verification failed.' }
+        $rule=$rules[0]
+        if ($rule.IdentityReference.Value -cne $sid.Value -or $rule.IsInherited -or
+            $rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+            $rule.InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit) -or
+            $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private DACL verification failed.' }
+    } catch {
+        $cause=$_.Exception.GetBaseException()
+        # Fixed code/type/HResult only; exception messages can contain private paths.
+        throw ('KSU_RELEASE_ACL_FAILED. DACL-only apply/verification refused; type='+$cause.GetType().Name+
+            '; hresult='+$cause.HResult.ToString('X8')+
+            '. No owner or SACL change requested. Use a current-user writable private directory; retain existing files.')
+    }
+}
+
 $ErrorActionPreference='Stop'
 $item=Get-Item -LiteralPath $Backup
 if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Regular private backup file required.' }
@@ -28,10 +68,7 @@ $imageId=Invoke-Docker image inspect --format '{{.Id}}' $Image
 if ($imageId -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Approved preloaded release image required.' }
 New-Item -ItemType Directory -Path $target | Out-Null
 if ($env:OS -eq 'Windows_NT') {
-    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
-    Set-Acl -LiteralPath $target -AclObject $acl
+    Set-PrivateDirectoryDacl $target
 } else {
     & chmod 700 -- $target
     if ($LASTEXITCODE -ne 0) { throw 'Private directory permissions could not be established.' }

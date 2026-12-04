@@ -29,7 +29,8 @@ function Invoke-ReleaseNative($Program,[string[]]$Arguments,[switch]$AllowFailur
     $text=($output | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
     if ($code -ne 0 -and -not $AllowFailure) {
         $reason='NATIVE_FAILED'
-        if ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
+        if ($text -match '\bKSU_RELEASE_ACL_FAILED\b') { $reason='ACL_FAILED' }
+        elseif ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
         elseif ($text -match 'Author identity unknown') { $reason='GIT_AUTHOR_MISSING' }
         elseif ($text -match 'index.lock') { $reason='GIT_INDEX_LOCK' }
         Fail-Release "$reason exit=$code"
@@ -50,17 +51,53 @@ function Test-PrivateReleasePath($Path) {
         if ($parent -eq $next) { break };$next=$parent
     }
 }
+# Write only Access (DACL). Never mark Owner, Group or Audit/SACL as modified.
+# Kept identical in the three standalone owner scripts: no extra delivery dependency.
+function Set-PrivateDirectoryDacl([string]$Path) {
+    try {
+        $full=[IO.Path]::GetFullPath($Path)
+        $directory=New-Object IO.DirectoryInfo($full)
+        if (-not $directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Regular private directory required.'
+        }
+        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl=New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            $sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            # .NET Framework / Windows PowerShell 5.1 persists modified Access only.
+            [IO.Directory]::SetAccessControl($full,$acl)
+            $actual=[IO.Directory]::GetAccessControl($full,[Security.AccessControl.AccessControlSections]::Access)
+        } else {
+            # The equivalent .NET API on PowerShell 7; Windows only.
+            [IO.FileSystemAclExtensions]::SetAccessControl($directory,$acl)
+            $actual=[IO.FileSystemAclExtensions]::GetAccessControl($directory,[Security.AccessControl.AccessControlSections]::Access)
+        }
+        $rules=@($actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+        if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne 1) { throw 'Private DACL verification failed.' }
+        $rule=$rules[0]
+        if ($rule.IdentityReference.Value -cne $sid.Value -or $rule.IsInherited -or
+            $rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+            $rule.InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit) -or
+            $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private DACL verification failed.' }
+    } catch {
+        $cause=$_.Exception.GetBaseException()
+        # Fixed code/type/HResult only; exception messages can contain private paths.
+        throw ('KSU_RELEASE_ACL_FAILED. DACL-only apply/verification refused; type='+$cause.GetType().Name+
+            '; hresult='+$cause.HResult.ToString('X8')+
+            '. No owner or SACL change requested. Use a current-user writable private directory; retain existing files.')
+    }
+}
+
 function New-PrivateReleaseDirectory($Path) {
     $full=[IO.Path]::GetFullPath($Path)
     if ($full.TrimEnd([IO.Path]::DirectorySeparatorChar) -eq ([IO.Path]::GetPathRoot($full)).TrimEnd([IO.Path]::DirectorySeparatorChar)) { Fail-Release 'PRIVATE_DIRECTORY_IS_ROOT' }
     Test-PrivateReleasePath $Path
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
     if ($env:OS -eq 'Windows_NT') {
-        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-        $acl=New-Object Security.AccessControl.DirectorySecurity
-        $acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
-        Set-Acl -LiteralPath $Path -AclObject $acl
+        Set-PrivateDirectoryDacl $full
     } else { Invoke-ReleaseNative 'chmod' @('700','--',$Path) | Out-Null }
 }
 function Save-ReleaseState($Root,$State) {
