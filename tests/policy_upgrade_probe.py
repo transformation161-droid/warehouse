@@ -145,8 +145,8 @@ def run(image,out):
             # Real server-side DDL failures are injected only in the disposable cluster.
             for tag,stage in [('CREATE FUNCTION','ddl.policy'),('GRANT','grants.runtime')]:
                 with psycopg.connect(env['source']['root']) as raw:
-                    raw.execute("""create function public.ksu_test_reject_ddl() returns event_trigger language plpgsql as $$
-                    begin raise exception 'PRIVATE_SENTINEL_NOT_FOR_LOGS' using errcode='42501';end $""")
+                    raw.execute("""create function public.ksu_test_reject_ddl() returns event_trigger language plpgsql as $ksu$
+                    begin raise exception 'PRIVATE_SENTINEL_NOT_FOR_LOGS' using errcode='42501';end $ksu$""")
                     raw.execute("create event trigger ksu_test_reject_ddl on ddl_command_start when tag in ('"+tag+"') execute function public.ksu_test_reject_ddl()")
                 failed=command('admin','upgrade-sites','--source','/output/restore.json','--output','/output/ddl-failure.json')
                 assert failed.returncode!=0, 'Injected '+tag+' was not refused'
@@ -169,6 +169,16 @@ def run(image,out):
             assert again['already_applied'] and facts()==original
             assert not any(step['stage']=='ddl.policy' for step in json.loads((output/'retry.json').read_text())['completed'])
             result['cases']['real_lost_commit_reply_detected_and_retry_does_not_repeat_ddl']={'passed':True}
+            # A marker that merely returns 1 must not hide an unrecognized partial catalog.
+            with psycopg.connect(env['source']['admin']) as raw:
+                raw.execute("create or replace function ksu.site_passport_version() returns integer language sql immutable as $$ select 1+0 $$")
+            refusal=command('admin','check-sites','--role','admin','--output','/output/drift.json')
+            drift=json.loads((output/'drift.json').read_text())
+            assert refusal.returncode!=0 and drift['code']=='PG_SITE_POLICY_DRIFT' and facts()==original
+            with psycopg.connect(env['source']['admin']) as raw:
+                raw.execute("create or replace function ksu.site_passport_version() returns integer language sql immutable as $$ SELECT 1 $$")
+            assert ok('admin','site-policy-state','--role','admin')['policy_state']=='installed'
+            result['cases']['marker_alone_cannot_bypass_catalog_drift_gate']={'passed':True}
             # Additional no-inventory contract is generated on an empty independent target.
             with psycopg.connect(env['source']['admin']) as con:
                 con.execute("drop function ksu.inventory_count_version()")

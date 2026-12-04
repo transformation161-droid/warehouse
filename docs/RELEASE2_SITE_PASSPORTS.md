@@ -147,8 +147,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Откат не подтверждён; не �
 - Один транспорт и options для проверки и операции: connect_timeout=15, явный
   application_name, отключён необязательный кэш prepared statements.
 - Advisory lock берётся через pg_try_advisory_xact_lock без ожидания. Все необходимые
-  таблицы блокируются ACCESS EXCLUSIVE NOWAIT до снимков и DDL, чтобы избежать
-  deadlock при повышении уже взятых read locks. Занято → отказ, не ожидание в окне.
+  таблицы блокируются ACCESS EXCLUSIVE до снимков и DDL, чтобы избежать
+  deadlock при повышении уже взятых read locks. Короткие чтения могут завершиться;
+  ожидание ограничено lock_timeout не более 5 секунд, затем предметный отказ.
 - Транзакция включает неизменённый SQL, viewer projections, runtime/backup grants,
   проверку контрактов и fingerprints до/после, затем COMMIT и подтверждение новым
   read-only подключением. Изменение любых бизнес-строк блокирует commit.

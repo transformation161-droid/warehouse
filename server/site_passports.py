@@ -158,9 +158,10 @@ def change_policies(dsn,rollback=False,proof=None,trace=None):
         before_state=_state(con,trace,'state.before')
         if before_state['state']!=desired:
             with trace.step('locks.tables'):
-                # NOWAIT avoids upgrading a set of held read locks into a DDL deadlock.
+                # Acquire all required locks before business reads; bounded lock_timeout
+                # allows short readers to finish without a lock-upgrade deadlock.
                 names=TABLES+('sessions','attempts')
-                con.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE NOWAIT').format(
+                con.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE').format(
                     sql.SQL(',').join(sql.Identifier('ksu',name) for name in names)))
         before=_fingerprints(con,trace,'fingerprints.before')
         trace.report['tables']=before
