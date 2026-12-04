@@ -24,6 +24,7 @@ from tests.pg_environment import docker,unused_port
 from tests.policy_upgrade_probe import PG175,HOST,PRODUCTION
 from tests.test_production_init import approved
 from tests.release_volume_fixture import populate
+from tests.release_client_cleanup import check as check_client_cleanup
 
 PINNED='postgres:17-bookworm@sha256:839fbb5a4942a7758dd93e18b42ea5649807491a0545b5eeeb8f0b8bb11857a5'
 
@@ -36,6 +37,8 @@ def run(image,out):
         root=env['root'];root.chmod(0o700)
         kit=root/'kit';kit.mkdir();old=root/'old';export(PRODUCTION,old,'postgresql');old.chmod(0o755)  # Public code mounted for container UID 10001.
         export(sha,kit/'app-source','postgresql');assert verify(kit/'app-source')==sha
+        previous_candidate=root/'previous-candidate'
+        export('d25e5e1b343609e046261e95258d449e59b213a2',previous_candidate,'postgresql')
         tools=kit/'owner-tools';tools.mkdir()
         for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
             shutil.copyfile(Path('tools')/name,tools/name)
@@ -116,7 +119,7 @@ def run(image,out):
         def table_reads():
             with psycopg.connect(env['source']['admin'],autocommit=True) as con:
                 for _ in range(50):
-                    if not con.execute("select exists(select 1 from pg_stat_activity where application_name='ksu-volume-baseline')").fetchone()[0]:break
+                    if not con.execute("select exists(select 1 from pg_stat_activity where application_name in ('ksu-volume-baseline','ksu-site-policy-v2'))").fetchone()[0]:break
                     time.sleep(.02)
                 con.execute('select pg_stat_clear_snapshot()')
                 return dict(con.execute("select relname,seq_tup_read+idx_tup_fetch from pg_stat_all_tables where schemaname='ksu' and relname in ('audit','records','media')").fetchall())
@@ -153,6 +156,20 @@ def run(image,out):
             volume=populate(env['source']['admin'],credentials['manager']['id'])
             print('Synthetic release volume: '+json.dumps(volume),flush=True)
             start_app(PRODUCTION);baseline=facts()
+            # One diagnostic comparison in CI, never part of the owner procedure:
+            # exact d25 reader, same large rows, protected client and ingress route.
+            started=time.monotonic()
+            previous=docker('run','--rm','--pull','never',*common,'--user',f'{os.getuid()}:{os.getgid()}',
+                '--cpus','.5','--memory','1g','--memory-swap','1g','--env-file',str(root/'admin.env'),
+                '-v',str(previous_candidate)+':/previous-candidate:ro','-v',str(output)+':/output',
+                '-w','/previous-candidate','--entrypoint','python',image,'-m','server.managed_pg','check-sites',
+                '--role','admin','--output','/output/d25-readiness.json',capture_output=True,text=True,check=False)
+            assert previous.returncode==0, 'Previous d25 readiness failed on the controlled large fixture'
+            previous_report=json.loads((output/'d25-readiness.json').read_text())
+            assert previous_report['tables']==baseline and len(baseline)==16
+            volume['previous_d25_full_readiness_seconds']=round(time.monotonic()-started,3)
+            volume['previous_d25_same_16_fingerprints']=True
+            print('Previous d25 reader comparison: '+json.dumps({'passed':True,'seconds':volume['previous_d25_full_readiness_seconds']}),flush=True)
             # Actual Prepare -> real backup -> independent protected local PG restore.
             reads_before=table_reads()
             action('Prepare');assert state()['stage']=='prepared'
@@ -169,6 +186,9 @@ def run(image,out):
             assert proof['verified'] and proof['sessions_revoked'] and proof['tables']==baseline and len(baseline)==16
             assert operations().count('backup')==operations().count('restore')==1
             backup_hash=saved['backupHash'];proof_hash=saved['proofHash']
+            cleanup=check_client_cleanup(image,env,root/'admin.env',Path(saved['proofPath']),root/'client-faults')
+            assert facts()==baseline
+            print('Actual interrupted-client cleanup: '+json.dumps(cleanup),flush=True)
             # Metadata for the owner's prior unpublished e733 checkpoint; the backup
             # and independent restore above are real, not a forged proof.
             prior=root/'prior-unpublished-checkpoint';prior.mkdir(mode=0o700)
@@ -216,7 +236,7 @@ def run(image,out):
             start_app(PRODUCTION);api_write_and_read(False)
             assert facts()==after_new_write
             result={'synthetic_only':True,'production_contacted':False,'server_version':170005,'source_sha':sha,'volume':volume,
-                'prepare_has_no_fingerprints':True,'no_redundant_pre_upgrade_full_scan':True,
+                'prepare_has_no_fingerprints':True,'client_cleanup':cleanup,'no_redundant_pre_upgrade_full_scan':True,
                 'actual_owner_main':True,'actual_owner_scripts':True,'prepare_readonly_admin_and_backup_readiness':True,
                 'actual_backup_and_independent_restore_all_16':True,'blocked_advisory_and_safe_resume':True,
                 'publish_refused_before_policies':True,'unpublished_policy_only_rollback':True,'verified_snapshot_and_proof_reused':True,'prior_candidate_backup_import':True,'prior_checkpoint_metadata_fixture':True,'idempotent_upgrade':True,

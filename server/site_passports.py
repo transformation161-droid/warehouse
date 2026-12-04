@@ -62,30 +62,31 @@ def _open(dsn,trace,role,readonly):
         trace.report['profile']=profile()
         if role not in ('admin','backup') or info['user']!='ksu_'+role:
             raise PolicyFailure('PG_SITE_ROLE_REQUIRED','connect.'+role,reason='DEDICATED_ROLE_REQUIRED')
-        # All policy probes and actual operations use this same transport/options.
-        con=connect(dsn,connect_timeout=10,application_name='ksu-site-policy-v2')
+        # Same transport, cursor implementation and preparation default as backup.
+        # Configure guards in autocommit BEFORE opening an explicit transaction:
+        # a dead client during setup must not leave an unbounded idle transaction.
+        con=connect(dsn,connect_timeout=10,application_name='ksu-site-policy-v2',autocommit=True)
     try:
         with trace.step('session'):
-            con.execute('set transaction isolation level repeatable read read only' if readonly else 'set transaction isolation level read committed')
-            con.execute('set local search_path=ksu,pg_catalog')
             original=dict(con.execute("select name,setting::bigint from pg_settings where name=any(%s)",(list(TIMEOUT_CAPS),)).fetchall())
             effective={name:min(value,original[name]) if original[name]>0 else value for name,value in TIMEOUT_CAPS.items()}
             trace.report.update(server_version=con.info.server_version,timeouts={'inherited_ms':original,'effective_ms':effective},
                 connection_identity=hashlib.sha256(json.dumps([info.get('host'),info.get('port','5432'),info['dbname'],trace.report.get('profile')],separators=(',',':')).encode()).hexdigest())
-            trace.report['transport']=session_transport(con)
             if con.info.server_version<170000 or con.info.server_version>=180000:
                 raise PolicyFailure('PG_SITE_VERSION_UNSUPPORTED','session',reason='POSTGRESQL_17_REQUIRED')
-            # Never silently relax existing role/provider limits. Flag an unsuitable
-            # maintenance budget before fingerprints or DDL, not after the window starts.
             if effective['transaction_timeout']<30000 or effective['idle_in_transaction_session_timeout']<5000 or effective['statement_timeout']<1000:
                 raise PolicyFailure('PG_SITE_TIMEOUT_BUDGET','session',reason='INHERITED_MAINTENANCE_BUDGET_TOO_SMALL')
-            for name,value in effective.items():con.execute('select set_config(%s,%s,true)',(name,str(value)))
+            # These affect only this short-lived connection, never role/database
+            # settings. Existing positive provider/role limits are not increased.
+            for name,value in effective.items():con.execute('select set_config(%s,%s,false)',(name,str(value)))
+            con.execute('begin isolation level repeatable read read only' if readonly else 'begin isolation level read committed')
+            con.execute('set local search_path=ksu,pg_catalog')
+            trace.report['transport']=session_transport(con)
         return con
     except BaseException:
         try:con.rollback()
         except Exception:pass
         con.close();raise
-
 
 def _capabilities(con,trace,role):
     from .managed_pg import role_properties
