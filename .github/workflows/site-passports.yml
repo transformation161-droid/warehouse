@@ -152,7 +152,9 @@ jobs:
         run: python -m tests.policy_upgrade_probe --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe"
       - name: Actual owner lifecycle against disposable PostgreSQL 17.5 and local Git
         if: ${{ !cancelled() && steps.policy_image.outcome == 'success' }}
-        run: python -m tests.owner_release_e2e --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe"
+        run: |
+          python -m tests.owner_release_e2e --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe/large-1"
+          python -m tests.owner_release_e2e --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe/large-2"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
