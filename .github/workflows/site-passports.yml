@@ -144,12 +144,14 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-dev.txt
       - name: Exact candidate image for administrative operation
+        id: policy_image
         run: |
           python -m deploy.release_candidate.bundle --profile postgresql --ref "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/policy-source"
           docker build -t instrakt-policy:test -f "$RUNNER_TEMP/policy-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/policy-source"
       - name: PostgreSQL 17.5 and Amvera ingress operation comparison
         run: python -m tests.policy_upgrade_probe --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe"
       - name: Actual owner lifecycle against disposable PostgreSQL 17.5 and local Git
+        if: ${{ !cancelled() && steps.policy_image.outcome == 'success' }}
         run: python -m tests.owner_release_e2e --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe"
       - uses: actions/upload-artifact@v4
         if: always()

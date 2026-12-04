@@ -47,7 +47,7 @@ def run(image,out):
         config=root/'private-config.json';config.write_text(json.dumps(approved()))
         output=root/'output';output.mkdir()
         proxy='ksu-policy-ingress-'+uuid4().hex[:8]
-        control=root/'control';control.mkdir()
+        fault_control=root/'control';fault_control.mkdir()
         common=['--user',f'{os.getuid()}:{os.getgid()}','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
                 '--tmpfs','/tmp:rw,nosuid,nodev,size=128m','-v',str(env['pki'])+':/tls:ro','-v',str(output)+':/output',
                 '-v',str(legacy)+':/legacy:ro','-v',str(prior)+':/prior:ro','-v',str(config)+':/input/config.json:ro']
@@ -69,7 +69,7 @@ def run(image,out):
                 return fingerprints(con,True)
         try:
             docker('run','-d','--pull','never','--name',proxy,'--network',env['network'],'--network-alias',HOST,*common,
-                '-v',str(Path('tests/policy_tls_proxy.py').resolve())+':/test/proxy.py:ro','-v',str(control)+':/test-control','--entrypoint','python',image,'/test/proxy.py',stdout=subprocess.DEVNULL)
+                '-v',str(Path('tests/policy_tls_proxy.py').resolve())+':/test/proxy.py:ro','-v',str(fault_control)+':/test-control','--entrypoint','python',image,'/test/proxy.py',stdout=subprocess.DEVNULL)
             # Retry a read-only readiness probe only while the synthetic ingress starts.
             for _ in range(50):
                 call=command('owner','probe','--role','bootstrap')
@@ -158,9 +158,9 @@ def run(image,out):
                 with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
                     raw.execute('drop event trigger ksu_test_reject_ddl');raw.execute('drop function public.ksu_test_reject_ddl()')
                 result['cases']['new_'+stage+'_atomic_rollback_and_safe_sqlstate']={'passed':True}
-            (control/'drop-commit').touch()
+            (fault_control/'drop-commit').touch()
             failed=command('admin','upgrade-sites','--source','/output/restore.json','--output','/output/lost-commit.json')
-            assert failed.returncode!=0 and not (control/'drop-commit').exists()
+            assert failed.returncode!=0 and not (fault_control/'drop-commit').exists()
             lost=json.loads((output/'lost-commit.json').read_text())
             assert lost['diagnostic']['stage']=='transaction.commit' and lost['transaction_committed'] is None
             assert facts()==original

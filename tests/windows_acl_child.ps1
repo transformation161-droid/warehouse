@@ -112,6 +112,14 @@ try{Invoke-ReleaseNative powershell.exe @('-NoProfile','-Command','Write-Error "
 }
 Assert $refused 'Native child ACL failure accepted'
 Passed 'nested_owner_tool_acl_code_propagated_without_stderr_or_secret'
+$refused=$false
+try{Invoke-ReleaseNative powershell.exe @('-NoProfile','-Command','Write-Error "PG_SITE_OPERATION_REFUSED; stage=ddl.policy; sqlstate=42501 SECRET_SENTINEL"; exit 1') | Out-Null}catch{
+    Assert ($_.Exception.Message -match 'KSU_RELEASE_PG_SITE_OPERATION_REFUSED' -and $_.Exception.Message -match 'stage=ddl.policy' -and $_.Exception.Message -match 'sqlstate=42501' -and $_.Exception.Message -notmatch 'SECRET_SENTINEL') 'Nested PostgreSQL stage/SQLSTATE was lost or raw stderr disclosed'
+    $refused=$true
+}
+Assert $refused 'Native child PostgreSQL failure accepted'
+Passed 'nested_pg_stage_sqlstate_propagated_without_stderr_or_secret'
+
 # Real public entrypoints through creation+ACL, with discovery stubbed and a hard
 # stop BEFORE any Docker volume/container can be created. This is not a PG test.
 $global:KsuAclBoundaryCalls=0
