@@ -108,6 +108,12 @@ def run(image,out):
                     safe=failed.stderr.strip().splitlines()[-1]
                     assert 'Managed PostgreSQL operation refused:' in safe
                     result['cases'][timeout_name]={'probe_connected':True,'operation_refused':True,'legacy_diagnostic':safe}
+                    refusal=command('admin','check-sites','--role','admin','--output','/output/budget.json')
+                    assert refusal.returncode!=0
+                    budget=json.loads((output/'budget.json').read_text())
+                    assert budget['code']=='PG_SITE_TIMEOUT_BUDGET' and budget['diagnostic']['stage']=='session'
+                    assert budget['diagnostic']['reason']=='INHERITED_MAINTENANCE_BUDGET_TOO_SMALL'
+                    result['cases']['new_preflight_'+timeout_name+'_budget']={'passed':True}
                 with psycopg.connect(env['source']['root'],autocommit=True) as control:control.execute("alter role ksu_admin reset "+timeout_name)
                 assert facts()==original
                 with psycopg.connect(env['source']['admin']) as con:
@@ -140,10 +146,11 @@ def run(image,out):
             for tag,stage in [('CREATE FUNCTION','ddl.policy'),('GRANT','grants.runtime')]:
                 with psycopg.connect(env['source']['root']) as raw:
                     raw.execute("""create function public.ksu_test_reject_ddl() returns event_trigger language plpgsql as $$
-                    begin if current_user='ksu_admin' then raise exception 'PRIVATE_SENTINEL_NOT_FOR_LOGS' using errcode='42501';end if;end $$""")
+                    begin raise exception 'PRIVATE_SENTINEL_NOT_FOR_LOGS' using errcode='42501';end $""")
                     raw.execute("create event trigger ksu_test_reject_ddl on ddl_command_start when tag in ('"+tag+"') execute function public.ksu_test_reject_ddl()")
                 failed=command('admin','upgrade-sites','--source','/output/restore.json','--output','/output/ddl-failure.json')
-                assert failed.returncode!=0 and 'PRIVATE_SENTINEL' not in failed.stderr
+                assert failed.returncode!=0, 'Injected '+tag+' was not refused'
+                assert 'PRIVATE_SENTINEL' not in failed.stderr, 'Unsafe exception text disclosed at '+stage
                 diagnostic=json.loads((output/'ddl-failure.json').read_text())
                 assert diagnostic['diagnostic']['stage']==stage,diagnostic['diagnostic']
                 assert diagnostic['diagnostic']['sqlstate']=='42501'

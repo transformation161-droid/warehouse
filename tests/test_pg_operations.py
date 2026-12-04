@@ -24,7 +24,7 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(safe.diagnostic['reason'],'CONNECTION_OR_CLIENT_INTERRUPTED_UNCLASSIFIED')
     def test_failure_report_preserves_stage_without_raw_exception(self):
         with tempfile.TemporaryDirectory() as folder:
-            out=Path(folder)/'report.json';trace=Trace(out)
+            out=Path(folder)/'report.json';trace=Trace(str(out))
             with self.assertRaises(PolicyFailure):
                 with trace.step('fingerprints.before.media'):
                     raise ValueError('PRIVATE DSN password')

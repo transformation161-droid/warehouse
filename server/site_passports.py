@@ -118,6 +118,7 @@ def _capabilities(con,trace,role):
 def _state(con,trace,stage):
     with trace.step(stage):
         state=policy_state(con);trace.report['policy_state']=state['state'];trace.report['policy_catalog']=state
+        trace.report['policy_state_scope']='in_transaction' if stage=='state.in_transaction' else 'observed_catalog'
         if state['state']=='drift':raise PolicyFailure('PG_SITE_POLICY_DRIFT',stage,reason='UNRECOGNIZED_POLICY_STATE')
         if state['state']=='installed' and not con.execute("select has_function_privilege('ksu_runtime','ksu.site_passport_version()','EXECUTE')").fetchone()[0]:
             raise PolicyFailure('PG_SITE_SERVICE_PRIVILEGES',stage,reason='RUNTIME_CAPABILITY_EXECUTE_MISSING')
@@ -190,6 +191,7 @@ def change_policies(dsn,rollback=False,proof=None,trace=None):
             business_data_unchanged=True,business_tables_verified=len(before),deployment_performed=False)
         trace.save()
     except BaseException:
+        trace.report.update(policy_state='unknown',requires_state_check=True)
         try:
             con.rollback();trace.report['rollback_confirmed']=True
         except Exception:trace.report['rollback_confirmed']=False
@@ -201,6 +203,6 @@ def change_policies(dsn,rollback=False,proof=None,trace=None):
     # subsequent command inspects actual state before deciding whether DDL is needed.
     with trace.step('state.confirm'):
         confirmed=readiness(dsn,'admin',full=False)
-    if confirmed['policy_state']!=desired:raise PolicyFailure('PG_SITE_COMMIT_UNCONFIRMED','state.confirm',reason='COMMITTED_STATE_NOT_CONFIRMED')
-    trace.report.update(status='verified',policy_state=desired,commit_confirmed=True);trace.save()
+        if confirmed['policy_state']!=desired:raise PolicyFailure('PG_SITE_COMMIT_UNCONFIRMED','state.confirm',reason='COMMITTED_STATE_NOT_CONFIRMED')
+    trace.report.update(status='verified',policy_state=desired,policy_state_scope='confirmed_new_connection',commit_confirmed=True);trace.save()
     return trace.report

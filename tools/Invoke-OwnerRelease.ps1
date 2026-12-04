@@ -532,9 +532,10 @@ $lock=$null
 try {
     if ($Action -eq 'Prepare' -and -not $ExpectedSha) {
         $infoPath=Join-Path $PSScriptRoot '../release-info.json'
-        if (-not (Test-Path -LiteralPath $infoPath)) { Fail-Release 'FULL_SHA_REQUIRED' }
-        $info=Get-Content -Raw -Encoding UTF8 -LiteralPath $infoPath | ConvertFrom-Json
-        $ExpectedSha=$info.source_sha;$ExpectedProductionSha=$info.production_base
+        if (Test-Path -LiteralPath $infoPath) {
+            $info=Get-Content -Raw -Encoding UTF8 -LiteralPath $infoPath | ConvertFrom-Json
+            $ExpectedSha=$info.source_sha;$ExpectedProductionSha=$info.production_base
+        }
     }
     foreach ($program in @('git','docker')) { if (-not (Get-Command $program -ErrorAction SilentlyContinue)) { Fail-Release 'PREREQUISITE_MISSING' } }
     if (-not $WorkDirectory) {

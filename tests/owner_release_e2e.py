@@ -95,6 +95,13 @@ def run(image,out):
             secrets=[*env['passwords'].values(),conninfo_to_dict(env['source']['root'])['password']]
             for c in (output/'production/credentials.json',):
                 if c.exists():secrets.extend(v['password'] for v in json.loads(c.read_text())['accounts'].values())
+            for private_env in root.rglob('local-*.env'):
+                for line in private_env.read_text().splitlines():
+                    key,_,value=line.partition('=')
+                    if key=='POSTGRES_PASSWORD':secrets.append(value)
+                    if key.endswith('_DSN'):
+                        secrets.append(value)
+                        if conninfo_to_dict(value).get('password'):secrets.append(conninfo_to_dict(value)['password'])
             assert not any(v in combined for v in secrets),'Secret leaked in actual owner script output'
             if (call.returncode==0)!=(expected==0):
                 # PS fixed error codes only; never dump private input or Docker inspect.
