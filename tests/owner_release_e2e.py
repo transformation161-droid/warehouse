@@ -74,7 +74,7 @@ def run(image,out):
             (env['pki']/'key.pem').chmod(0o644)  # Synthetic HTTPS key only, never corporate material.
             code="import os,uvicorn;from server.app import create_app;uvicorn.run(create_app('postgresql',os.environ['TEST_ORIGIN'],True),host='0.0.0.0',port=8000,ssl_certfile='/tls/cert.pem',ssl_keyfile='/tls/key.pem',log_level='error')"
             docker('run','-d','--name',app_name,*common,'--env-file',str(root/'runtime.env'),
-                '--tmpfs','/work:rw,nosuid,nodev,uid=10001,gid=10001,size=64m','-p',f'127.0.0.1:{port}:8000',
+                '--tmpfs','/work:rw,nosuid,nodev,uid=10001,gid=10001,size=1g','-p',f'127.0.0.1:{port}:8000',
                 '-e','TEST_ORIGIN='+origin,'-e','KSU_RELEASE_BUILD_SHA='+build,'-e','KSU_WORK_DIR=/work',
                 '-e','KSU_DEPLOYMENT_PROFILE=production','-e','KSU_SCHEMA_MODE=verified','-e','KSU_OFFLINE_MODE=off','-e','KSU_OFFLINE_DEPLOYMENT_ID='+('e'*32),
                 '-e','KSU_VIEWER_ACCESS=enabled','-e','KSU_INVENTORY_PLAN_ENABLED=on','-e','KSU_WRITEOFF_ANALYTICS_ENABLED=on',

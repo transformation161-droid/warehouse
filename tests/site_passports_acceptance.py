@@ -227,7 +227,7 @@ with psycopg.connect(v['dsn'],row_factory=dict_row) as raw:
                         def shot(name,target=page):
                             dest=str(out/(name+'.png'))
                             if target.locator('.modal').count():target.locator('.modal').screenshot(path=dest)
-                            elif name=='09-mobile-passport':target.locator('.site-passport').screenshot(path=dest)
+                            elif name=='09-mobile-passport':target.screenshot(path=dest,full_page=True)  # Atomic page capture survives background refresh.
                             else:target.screenshot(path=dest)
                         browser_login('manager')
                         clean=site('by-manager');assert change('manager','sites',{'isArchived':True},clean['id'],clean['version']).status_code==200

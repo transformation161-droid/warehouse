@@ -44,14 +44,16 @@ function Invoke-ReleaseOwnerTool($Tool,[string[]]$Arguments) {
         if ($key -notin @('Operation','Role','EnvFile','Source','OutputDirectory','Image','Backup') -or $bindings.ContainsKey($key)) { throw 'Unknown synthetic tool binding' }
         $bindings[$key]=$Arguments[$i+1]
     }
-    try { & (Join-Path $Kit ('owner-tools/'+$Tool)) @bindings | Out-Null }
+    $captured=New-Object 'System.Collections.Generic.List[string]'
+    try { & (Join-Path $Kit ('owner-tools/'+$Tool)) @bindings 2>&1 | ForEach-Object { $captured.Add($_.ToString()) } }
     catch {
         Write-Host ('SYNTHETIC_TOOL_REFUSED: '+$Tool+'; type='+$_.Exception.GetBaseException().GetType().Name+'; line='+$_.InvocationInfo.ScriptLineNumber)
         $reason='NATIVE_FAILED'
-        if ($_.Exception.Message -match 'PG_SITE_[A-Z_]+|PG_BACKUP_NOT_CURRENT') {
+        $safeInput=$_.Exception.Message+[Environment]::NewLine+($captured -join [Environment]::NewLine)
+        if ($safeInput -match 'PG_SITE_[A-Z_]+|PG_BACKUP_NOT_CURRENT') {
             $reason=$Matches[0]
-            if ($_.Exception.Message -match 'stage=([a-zA-Z0-9_.-]+)') { $reason+='; stage='+$Matches[1] }
-            if ($_.Exception.Message -match 'sqlstate=([A-Z0-9]{5}|none)') { $reason+='; sqlstate='+$Matches[1] }
+            if ($safeInput -match 'stage=([a-zA-Z0-9_.-]+)') { $reason+='; stage='+$Matches[1] }
+            if ($safeInput -match 'sqlstate=([A-Z0-9]{5}|none)') { $reason+='; sqlstate='+$Matches[1] }
         }
         Fail-Release $reason
     }
