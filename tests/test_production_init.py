@@ -13,7 +13,7 @@ from server.database import seed_demo
 
 def approved():
     value=template();value['accounts']={'manager':{'username':'qa-lead','name':'СИНТЕТИКА · Руководитель'},'inspector':{'username':'qa-field','name':'СИНТЕТИКА · Исполнитель'}}
-    value['sites']=[{'id':'qa-site','name':'СИНТЕТИКА · Объект'}];value['inspectorSiteIds']=['qa-site'];value['checklistApproved']=True
+    value['sites']=[{'id':'qa-site','name':'СИНТЕТИКА · Объект','code':'QA-1','storekeeper':'СИНТЕТИКА · Кладовщик','pm':'СИНТЕТИКА · РП'}];value['inspectorSiteIds']=['qa-site'];value['checklistApproved']=True
     return value
 
 
@@ -42,7 +42,11 @@ class InitialSetup(unittest.TestCase):
     def test_authorizer_and_old_offline_package_validation_are_preserved(self):
         base='3f53781d5d4b7e1402048f405f7a30f860d1b2e7'
         for filename,names in [('server/database.py',('connect','user')),('server/offline.py',('validate_package','receipt','store_receipt'))]:
-            previous=ast.parse(subprocess.run(['git','show',base+':'+filename],check=True,capture_output=True,text=True).stdout)
+            source=subprocess.run(['git','show',base+':'+filename],check=True,capture_output=True,text=True).stdout
+            if filename=='server/database.py':
+                # The only authorized connect() change is role-wide inspector site scope.
+                source=source.replace("actor['role']=='manager' or con.execute(", "actor['role'] in ('manager','inspector') or con.execute(")
+            previous=ast.parse(source)
             current=ast.parse(Path(filename).read_text())
             for name in names:
                 old=next(n for n in ast.walk(previous) if isinstance(n,ast.FunctionDef) and n.name==name)

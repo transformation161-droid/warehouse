@@ -54,8 +54,16 @@ def configuration(value):
             if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not IDENT.fullmatch(row['id']) or DEMO.search(row['id']) or row['id'] in ids:raise ValueError('Unique non-demo catalog IDs required')
             fields=model.model_validate({k:v for k,v in row.items() if k!='id'}).model_dump()
             for field,value_text in fields.items():
-                if isinstance(value_text,str) and value_text:text(value_text,500)
+                if isinstance(value_text,str) and value_text:
+                    if collection=='sites' and field=='comment':
+                        text(value_text.replace('\r','').replace('\n',' ').replace('\t',' '),8000)
+                    else:text(value_text,1000 if collection=='sites' and field=='address' else 500)
+                if collection=='sites' and field=='contacts':
+                    for contact in value_text:
+                        for contact_field,contact_value in contact.items():
+                            if contact_value:text(contact_value.replace('\r','').replace('\n',' ').replace('\t',' '),1000 if contact_field=='note' else 120)
             if collection=='sites':
+                if any(not fields[key] for key in ('name','code','storekeeper','pm')):raise ValueError('Required passport fields missing')
                 name=fields['name'].casefold()
                 if name in names:raise ValueError('Distinct site names required')
                 names.add(name)
@@ -63,9 +71,10 @@ def configuration(value):
                 if fields['archived']:raise ValueError('Initial checklist must contain active questions only')
                 fields['position']=len(result[collection])+1
             ids.add(row['id']);result[collection].append({'id':row['id'],**fields})
+    # Retain the input key for existing private setup files; scope is now role-based.
     assigned=value['inspectorSiteIds'];sites={r['id'] for r in result['sites']}
-    if not isinstance(assigned,list) or not assigned or any(not isinstance(s,str) for s in assigned) or len(set(assigned))!=len(assigned) or not set(assigned)<=sites:
-        raise ValueError('Explicit valid inspector site assignments required')
+    if not isinstance(assigned,list) or any(not isinstance(s,str) for s in assigned) or not set(assigned)<=sites:
+        raise ValueError('Invalid legacy inspector site references')
     return result
 
 
@@ -110,11 +119,7 @@ def initialize(dsn,values,output):
         con.execute("select set_config('ksu.actor',?,true)",(actor['id'],))
         for collection in ('sites','questions'):
             for row in config[collection]:save_record(con,actor,collection,row['id'],{k:v for k,v in row.items() if k!='id'},0)
-        inspector=credentials['inspector']['id']
-        for site in config['inspectorSiteIds']:
-            con.execute('insert into user_sites values(?,?)',(inspector,site))
-            con.execute('insert into audit(at,actor_id,collection,record_id,operation,after_json) values(?,?,?,?,?,?)',
-                (stamp,'owner-local:ksu_admin','user_sites',inspector,'assign',json.dumps({'userId':inspector,'siteId':site})))
+        # Inspector scope follows its role, including sites created after initial setup.
         version=current_checklist(con)
         con.execute('insert into audit(at,actor_id,collection,record_id,operation,after_json) values(?,?,?,?,?,?)',
             (stamp,'owner-local:ksu_admin','setup','production','initialize',json.dumps({'accounts':2,'sites':len(config['sites']),'questions':len(config['questions']),'checklistVersion':version['id']})))

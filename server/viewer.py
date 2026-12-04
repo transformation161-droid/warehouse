@@ -11,7 +11,7 @@ from .service import fail
 # Operational text/photos are intentionally readable within assigned sites. Structured
 # personal fields (owner/inspector/assignee/storekeeper/pm/authors) never cross this boundary.
 FIELDS={
- 'sites':dict.fromkeys(('name','code'),str),
+ 'sites':{**dict.fromkeys(('name','code'),str),'isArchived':bool},
  'questions':dict.fromkeys(('section','title'),str),
  'visits':dict.fromkeys(('siteId','date','kind','status','goal','inspectionId','cancellationReason'),str),
  'inspections':{'siteId':str,'date':str,'results':list},

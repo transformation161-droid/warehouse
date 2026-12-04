@@ -69,8 +69,7 @@ create table if not exists decision_records(
 create index if not exists decisions_site on decision_records(site_id,source_row);
 create trigger if not exists decision_guard before insert on decision_records begin
  select case when actor_role() not in ('manager','inspector') or new.author_id!=actor_id() or
- not exists(select 1 from records where collection='sites' and id=new.site_id) or
- (actor_role()='inspector' and not exists(select 1 from user_sites where user_id=actor_id() and site_id=new.site_id))
+ not exists(select 1 from records where collection='sites' and id=new.site_id)
  then raise(abort,'forbidden') end;
 end;
 create trigger if not exists decision_no_update before update on decision_records begin select raise(abort,'immutable import'); end;
@@ -79,11 +78,27 @@ create trigger if not exists decision_audit after insert on decision_records beg
  insert into audit(at,actor_id,collection,record_id,operation,after_json)
  values(strftime('%Y-%m-%dT%H:%M:%fZ','now'),actor_id(),'decisions',new.id,'import',new.data);
 end;
+create trigger if not exists site_passport_insert before insert on records when new.collection='sites' begin
+ select case when new.site_id is not null or
+ trim(coalesce(json_extract(new.data,'$.name'),''))='' or trim(coalesce(json_extract(new.data,'$.code'),''))='' or
+ trim(coalesce(json_extract(new.data,'$.storekeeper'),''))='' or trim(coalesce(json_extract(new.data,'$.pm'),''))=''
+ then raise(abort,'forbidden required passport fields') end;
+end;
+create trigger if not exists site_passport_update before update on records when new.collection='sites' begin
+ select case when new.site_id is not null or
+ ((exists(select fullkey,type,atom from json_tree(new.data) where fullkey!='$.isArchived' except select fullkey,type,atom from json_tree(old.data) where fullkey!='$.isArchived') or exists(select fullkey,type,atom from json_tree(old.data) where fullkey!='$.isArchived' except select fullkey,type,atom from json_tree(new.data) where fullkey!='$.isArchived')) and (
+ trim(coalesce(json_extract(new.data,'$.name'),''))='' or trim(coalesce(json_extract(new.data,'$.code'),''))='' or
+ trim(coalesce(json_extract(new.data,'$.storekeeper'),''))='' or trim(coalesce(json_extract(new.data,'$.pm'),''))=''))
+ then raise(abort,'forbidden required passport fields') end;
+end;
+create trigger if not exists visit_active_site before insert on records when new.collection='visits' begin
+ select case when exists(select 1 from records s where s.collection='sites' and s.id=new.site_id and json_extract(s.data,'$.isArchived')=1)
+ then raise(abort,'forbidden archived site for new visit') end;
+end;
 create trigger guard_insert before insert on records begin
  select case when actor_role() not in ('manager','inspector') then raise(abort,'forbidden') end;
  select case when new.author_id != actor_id() then raise(abort,'forbidden') end;
- select case when actor_role()='inspector' and (new.collection in ('sites','questions') or
- not exists(select 1 from user_sites where user_id=actor_id() and site_id=new.site_id))
+ select case when actor_role()='inspector' and (new.collection='questions')
  then raise(abort,'forbidden') end;
  select case when new.collection='inventories' and json_extract(new.data,'$.stage')!='primary' then raise(abort,'forbidden') end;
 end;
@@ -95,10 +110,8 @@ create trigger guard_update before update on records begin
  (json_extract(new.data,'$.stage')!=json_extract(old.data,'$.stage') or json_extract(new.data,'$.decision')!=json_extract(old.data,'$.decision'))
  then raise(abort,'forbidden') end;
  select case when actor_role()='inspector' and (
- new.collection in ('sites','questions','inspections') or (new.collection!='visits' and new.site_id is not old.site_id) or
- not exists(select 1 from user_sites where user_id=actor_id() and site_id=new.site_id) or
- not exists(select 1 from user_sites where user_id=actor_id() and site_id=old.site_id) or
- (new.collection!='visits' and old.author_id!=actor_id()) or
+ new.collection in ('questions','inspections') or (new.collection!='visits' and new.site_id is not old.site_id) or
+ (new.collection not in ('sites','visits') and old.author_id!=actor_id()) or
  (new.collection='visits' and (json_extract(old.data,'$.assignedTo') is not actor_id() or
  json_extract(new.data,'$.assignedTo') is not actor_id())))
  then raise(abort,'forbidden') end;
@@ -111,7 +124,7 @@ create trigger guard_visit_insert before insert on records when new.collection='
  json_extract(new.data,'$.cancelledBy') is not null or json_extract(new.data,'$.cancelledAt') is not null or
  (actor_role()='inspector' and json_extract(new.data,'$.assignedTo') is not actor_id()) or
  not exists(select 1 from users u where u.id=json_extract(new.data,'$.assignedTo') and u.active=1 and
- (u.role='manager' or exists(select 1 from user_sites us where us.user_id=u.id and us.site_id=new.site_id)))
+ (u.role in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=u.id and us.site_id=new.site_id)))
  then raise(abort,'forbidden') end;
 end;
 create trigger guard_visit_update before update on records when new.collection='visits' begin
@@ -119,7 +132,7 @@ create trigger guard_visit_update before update on records when new.collection='
  json_extract(new.data,'$.status') not in ('planned','completed','cancelled') or
  json_extract(new.data,'$.status') is null or json_extract(new.data,'$.siteId') is not new.site_id or
  not exists(select 1 from users u where u.id=json_extract(new.data,'$.assignedTo') and u.active=1 and
- (u.role='manager' or exists(select 1 from user_sites us where us.user_id=u.id and us.site_id=new.site_id)))
+ (u.role in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=u.id and us.site_id=new.site_id)))
  then raise(abort,'forbidden') end;
  select case when json_extract(new.data,'$.status')!='planned' and (
  json_extract(new.data,'$.date') is not json_extract(old.data,'$.date') or
@@ -247,7 +260,7 @@ class Database:
             denied.update({sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE,sqlite3.SQLITE_ALTER_TABLE,sqlite3.SQLITE_ATTACH,sqlite3.SQLITE_DETACH,sqlite3.SQLITE_PRAGMA})
             con.set_authorizer(lambda op,a,b,c,d:sqlite3.SQLITE_DENY if op in denied else sqlite3.SQLITE_OK)
         con.create_function('sha256',1,lambda value:hashlib.sha256(value.encode()).hexdigest())
-        con.create_function('accessible',1,lambda site:bool(actor and (actor['role']=='manager' or con.execute(
+        con.create_function('accessible',1,lambda site:bool(actor and (actor['role'] in ('manager','inspector') or con.execute(
             'select 1 from user_sites where user_id=? and site_id=?',(actor['id'],site)).fetchone())))
         try:
             with con:
@@ -268,7 +281,7 @@ class Database:
         rows = con.execute('select * from records order by created_at desc, id').fetchall()
         allowed = {r[0] for r in con.execute('select site_id from user_sites where user_id=?', (actor['id'],))}
         for r in rows:
-            if actor['role'] != 'manager' and r['collection'] != 'questions' and (r['id'] if r['collection']=='sites' else r['site_id']) not in allowed:
+            if actor['role'] not in ('manager','inspector') and r['collection'] != 'questions' and (r['id'] if r['collection']=='sites' else r['site_id']) not in allowed:
                 continue
             state[r['collection']].append({**json.loads(r['data']), 'id':r['id'], 'version':r['version'],
                                           'createdBy':r['author_id'], 'createdAt':r['created_at'], 'updatedAt':r['updated_at']})
@@ -282,7 +295,7 @@ class Database:
         state['meta'] = {'mode':'work' if os.getenv('KSU_OFFLINE_MODE') is not None else 'demo', 'name':'ИНСТРАКТ | Складской учет'}
         state['assignees'] = [
             {'id':u['id'],'name':u['name'], 'siteIds':
-             [s['id'] for s in state['sites']] if u['role']=='manager' else
+             [s['id'] for s in state['sites']] if u['role'] in ('manager','inspector') else
              [r[0] for r in con.execute('select site_id from user_sites where user_id=?',(u['id'],))]}
             for u in con.execute("select id,name,role from users where active=1 and role in ('manager','inspector') order by name")
         ] if actor['role']=='manager' else []

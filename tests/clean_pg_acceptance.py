@@ -36,7 +36,7 @@ def contracts(clients,credentials):
         account=credentials[role];reply=client.post('/api/login',json={'username':account['username'],'password':account['password']});assert reply.status_code==200
         client.headers['X-CSRF-Token']=reply.json()['csrf']
     owner=clients['manager'];field=clients['inspector'];state=owner.get('/api/state').json();restricted=field.get('/api/state').json()
-    assert state['meta']['mode']=='work' and len(state['sites'])==2 and [s['id'] for s in restricted['sites']]==['qa-site']
+    assert state['meta']['mode']=='work' and len(state['sites'])==2 and set(s['id'] for s in restricted['sites'])=={'qa-site','qa-other'}
     assert len(state['questions'])==22 and not state['inspections'] and not state['findings'] and not state['inventories']
     assert owner.get('/api/users').status_code==404
     old=field.get('/api/checklists/current').json();first=old['questions'][0];second=old['questions'][1]
@@ -154,7 +154,7 @@ def browser_check(origin,cert,credentials):
 def run(image=None,sha=None,one_cluster=False,browser=False,upstream=False):
     with environment(one_cluster) as env:
         root=env['root'];out=root/'private-output';out.mkdir();data=root/'archive';data.mkdir();archive=data/'ksu.sqlite3';archive.write_bytes(b'SYNTHETIC ARCHIVE ONLY - MUST NEVER BE OPENED OR MIGRATED');archive_hash=checksum(archive)
-        config=approved();config['sites'].append({'id':'qa-other','name':'СИНТЕТИКА · Чужой объект'})
+        config=approved();config['sites'].append({'id':'qa-other','name':'СИНТЕТИКА · Другой объект','code':'QA-2','storekeeper':'СИНТЕТИКА · Кладовщик','pm':'СИНТЕТИКА · РП'})
         config_file=root/'private-setup.json';config_file.write_text(json.dumps(config));name='ksu-clean-'+str(os.getpid());port=unused_port();origin=f'https://127.0.0.1:{port}'
         common=['--user',f'{os.getuid()}:{os.getgid()}','--read-only','--cpus','0.5','--memory','1g','--memory-swap','1g','--tmpfs','/tmp:rw,nosuid,nodev,size=768m',
             '--cap-drop','ALL','--security-opt','no-new-privileges','-v',str(env['pki'])+':/tls:ro','-v',str(out)+':/output:rw','-v',str(data)+':/data:ro','-v',str(config_file)+':/input/setup.json:ro']
@@ -196,7 +196,7 @@ def run(image=None,sha=None,one_cluster=False,browser=False,upstream=False):
             credentials=json.loads((out/'production/credentials.json').read_text())['accounts'];report=out/'production/setup-report.json'
             assert len(credentials)==2 and (out/'production/credentials.json').stat().st_mode&0o777==0o600
             assert verify_report(env['source']['backup'],report)['verified']
-            before=facts(env['source']['admin']);assert before['users']['count']==2 and before['media']['count']==0 and before['operation_receipts']['count']==0
+            before=facts(env['source']['admin']);assert before['users']['count']==2 and before['user_sites']['count']==0 and before['media']['count']==0 and before['operation_receipts']['count']==0
             if image:
                 retry=command('source','admin','init-production','--source','/input/setup.json','--output','/output/rejected',check=False);assert retry.returncode!=0
             else:

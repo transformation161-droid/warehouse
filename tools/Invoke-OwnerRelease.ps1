@@ -1,13 +1,14 @@
-# Owner-local release driver. No schema changes; Publish/Rollback require explicit action.
+# Owner-local release driver. Explicit Upgrade/rollback policies; Publish/Rollback require confirmation.
 [CmdletBinding()]
 param(
-    [ValidateSet('Prepare','Backup','Status','Publish','Rollback')][string]$Action='Status',
+    [ValidateSet('Prepare','Check','Upgrade','Backup','Status','Publish','Rollback')][string]$Action='Status',
     [string]$SourceDirectory='',
     [string]$ExpectedSha='',
     [string]$ExpectedProductionSha='1f484d0a89d93d71f02134008dada42f7197207f',
     [string]$Repository='C:\KSU\PR46-Delivery',
     [string]$Origin='https://instrakt-ksu-control-kiyanish.msk1.amvera.tech',
     [string]$BackupEnv='',
+    [string]$AdminEnv='',
     [string]$WorkDirectory='',
     [switch]$WritesPaused,
     [switch]$RefreshBackup,
@@ -29,7 +30,13 @@ function Invoke-ReleaseNative($Program,[string[]]$Arguments,[switch]$AllowFailur
     $text=($output | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
     if ($code -ne 0 -and -not $AllowFailure) {
         $reason='NATIVE_FAILED'
-        if ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
+        if ($text -match '\bKSU_RELEASE_ACL_FAILED\b') { $reason='ACL_FAILED' }
+        elseif ($text -match '\bPG_SITE_[A-Z_]+\b') {
+            $reason=$Matches[0]
+            if ($text -match 'stage=([a-zA-Z0-9_.-]+)') { $reason+='; stage='+$Matches[1] }
+            if ($text -match 'sqlstate=([A-Z0-9]{5}|none)') { $reason+='; sqlstate='+$Matches[1] }
+        }
+        elseif ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
         elseif ($text -match 'Author identity unknown') { $reason='GIT_AUTHOR_MISSING' }
         elseif ($text -match 'index.lock') { $reason='GIT_INDEX_LOCK' }
         Fail-Release "$reason exit=$code"
@@ -50,17 +57,53 @@ function Test-PrivateReleasePath($Path) {
         if ($parent -eq $next) { break };$next=$parent
     }
 }
+# Write only Access (DACL). Never mark Owner, Group or Audit/SACL as modified.
+# Kept identical in the three standalone owner scripts: no extra delivery dependency.
+function Set-PrivateDirectoryDacl([string]$Path) {
+    try {
+        $full=[IO.Path]::GetFullPath($Path)
+        $directory=New-Object IO.DirectoryInfo($full)
+        if (-not $directory.Exists -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Regular private directory required.'
+        }
+        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl=New-Object Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true,$false)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
+            $sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            # .NET Framework / Windows PowerShell 5.1 persists modified Access only.
+            [IO.Directory]::SetAccessControl($full,$acl)
+            $actual=[IO.Directory]::GetAccessControl($full,[Security.AccessControl.AccessControlSections]::Access)
+        } else {
+            # The equivalent .NET API on PowerShell 7; Windows only.
+            [IO.FileSystemAclExtensions]::SetAccessControl($directory,$acl)
+            $actual=[IO.FileSystemAclExtensions]::GetAccessControl($directory,[Security.AccessControl.AccessControlSections]::Access)
+        }
+        $rules=@($actual.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+        if (-not $actual.AreAccessRulesProtected -or $rules.Count -ne 1) { throw 'Private DACL verification failed.' }
+        $rule=$rules[0]
+        if ($rule.IdentityReference.Value -cne $sid.Value -or $rule.IsInherited -or
+            $rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+            $rule.InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit) -or
+            $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Private DACL verification failed.' }
+    } catch {
+        $cause=$_.Exception.GetBaseException()
+        # Fixed code/type/HResult only; exception messages can contain private paths.
+        throw ('KSU_RELEASE_ACL_FAILED. DACL-only apply/verification refused; type='+$cause.GetType().Name+
+            '; hresult='+$cause.HResult.ToString('X8')+
+            '. No owner or SACL change requested. Use a current-user writable private directory; retain existing files.')
+    }
+}
+
 function New-PrivateReleaseDirectory($Path) {
     $full=[IO.Path]::GetFullPath($Path)
     if ($full.TrimEnd([IO.Path]::DirectorySeparatorChar) -eq ([IO.Path]::GetPathRoot($full)).TrimEnd([IO.Path]::DirectorySeparatorChar)) { Fail-Release 'PRIVATE_DIRECTORY_IS_ROOT' }
     Test-PrivateReleasePath $Path
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
     if ($env:OS -eq 'Windows_NT') {
-        $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-        $acl=New-Object Security.AccessControl.DirectorySecurity
-        $acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
-        Set-Acl -LiteralPath $Path -AclObject $acl
+        Set-PrivateDirectoryDacl $full
     } else { Invoke-ReleaseNative 'chmod' @('700','--',$Path) | Out-Null }
 }
 function Save-ReleaseState($Root,$State) {
@@ -317,7 +360,137 @@ function Assert-ReleaseBackupCurrent($Root,$s) {
     $s.currentCheckedAt=[DateTimeOffset]::UtcNow.ToString('o');Save-ReleaseState $Root $s
 }
 
+
+function Get-ReleaseAdminEnv($Explicit,$Saved,$BackupFile) {
+    $value=if ($Explicit) { $Explicit } else { $Saved }
+    if (-not $value) {
+        if ($env:OS -ne 'Windows_NT') { Fail-Release 'ADMIN_ENV_REQUIRED' }
+        Add-Type -AssemblyName System.Windows.Forms
+        $picker=New-Object Windows.Forms.OpenFileDialog
+        $picker.Title='Select existing private admin.env for the same PostgreSQL (never paste a DSN)'
+        $picker.Filter='Environment files|*.env|All files|*.*'
+        if ($BackupFile) { $picker.InitialDirectory=Split-Path -Parent $BackupFile }
+        if ($picker.ShowDialog() -ne 'OK') { Fail-Release 'ADMIN_ENV_NOT_SELECTED' }
+        $value=$picker.FileName
+    }
+    Test-PrivateReleasePath $value
+    $item=Get-Item -Force -LiteralPath $value
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail-Release 'ADMIN_ENV_NOT_REGULAR' }
+    $bindings=@(Get-Content -Encoding UTF8 -LiteralPath $value | Where-Object { $_ -match '^KSU_PG_ADMIN_DSN(?:_FILE)?=.+$' })
+    if ($bindings.Count -ne 1) { Fail-Release 'ADMIN_ENV_BINDING_MISSING_OR_AMBIGUOUS' }
+    $item.FullName
+}
+function Set-ReleasePolicyFields($s) {
+    foreach ($entry in @(@('requiredSitePolicy',0),@('adminEnv',''),@('adminEnvHash',''),@('readinessPath',''),@('policyReport',''),@('backupReusedFrom',''))) {
+        if ($null -eq $s.PSObject.Properties[$entry[0]]) { $s | Add-Member -NotePropertyName $entry[0] -NotePropertyValue $entry[1] }
+    }
+}
+function Import-ReleaseBackup($Root,$s,$Preferences) {
+    if (-not (Test-Path -LiteralPath $Preferences) -or $s.backupPath) { return }
+    try {
+        $priorRoot=(Get-Content -Raw -Encoding UTF8 $Preferences | ConvertFrom-Json).workDirectory
+        if ([IO.Path]::GetFullPath($priorRoot) -eq [IO.Path]::GetFullPath($Root)) { return }
+        $old=Read-ReleaseState $priorRoot
+        if ($old.published -or $old.oldBuild -cne $s.oldBuild -or $old.before -cne $s.before -or $old.repository -cne $s.repository -or $old.origin -cne $s.origin) { return }
+        Assert-ReleaseBackup $old
+        if ((Get-FileHash $s.backupEnv).Hash.ToLowerInvariant() -cne $old.backupEnvHash) { return }
+        foreach ($name in @('backupPath','backupHash','backupStartedAt','backupEnvHash','proofPath','proofHash','verifiedAt')) { $s.$name=$old.$name }
+        $s.backupReusedFrom=$old.sha
+        Write-Host 'Retained verified backup/restore proof from the previous unpublished candidate; no files moved or overwritten.'
+    } catch { Write-Host 'Previous backup is not reusable under the unchanged freshness/hash/context checks; refresh only in the paused window.' }
+}
+function Read-ReleasePolicyReport($Directory) {
+    $path=Join-Path $Directory 'site-policy.json'
+    if (-not (Test-Path -LiteralPath $path)) { Fail-Release 'POLICY_REPORT_MISSING' }
+    $report=Get-Content -Raw -Encoding UTF8 -LiteralPath $path | ConvertFrom-Json
+    if ($report.format -ne 'ksu-site-operation-v2' -or $report.policy_state -notin @('legacy','installed')) { Fail-Release 'POLICY_REPORT_INVALID' }
+    $report
+}
+function Invoke-ReleasePolicyCheck($Root,$s,[switch]$Full) {
+    Set-ReleasePolicyFields $s
+    if ($s.requiredSitePolicy -ne 1) { return $null }
+    if (-not $s.adminEnv) { Fail-Release 'PREPARE_ADMIN_READINESS_FIRST' }
+    if ((Get-FileHash $s.adminEnv).Hash.ToLowerInvariant() -cne $s.adminEnvHash) { Fail-Release 'ADMIN_CONFIG_CHANGED_RUN_PREPARE' }
+    $operation=if ($Full) { 'check-sites' } else { 'site-policy-state' }
+    $directory=Join-Path $Root ('policy-check-'+[Guid]::NewGuid().ToString('N'))
+    $s.stage='policy-readiness';Save-ReleaseState $Root $s
+    Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-OutputDirectory',$directory,'-Image',$s.imageId)
+    $admin=Read-ReleasePolicyReport $directory
+    if (-not $admin.readiness_verified) { Fail-Release 'POLICY_READINESS_NOT_VERIFIED' }
+    if ($Full) {
+        $backupDirectory=Join-Path $Root ('backup-readiness-'+[Guid]::NewGuid().ToString('N'))
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','check-sites','-Role','backup','-EnvFile',$s.backupEnv,'-OutputDirectory',$backupDirectory,'-Image',$s.imageId)
+        $backup=Read-ReleasePolicyReport $backupDirectory
+        if (-not $backup.readiness_verified -or $admin.connection_identity -cne $backup.connection_identity -or $admin.policy_state -cne $backup.policy_state) { Fail-Release 'ADMIN_BACKUP_TARGET_MISMATCH' }
+        $s.readinessPath=Join-Path $directory 'site-policy.json';Save-ReleaseState $Root $s
+    }
+    Write-Host ('PostgreSQL readiness: '+$admin.server_version+'; policies='+$admin.policy_state+'; role='+$admin.role+'. No policy change performed.')
+    $admin
+}
+function Ensure-ReleaseCurrentBackup($Root,$s) {
+    Backup-Release $Root $s
+    try { Assert-ReleaseBackupCurrent $Root $s }
+    catch {
+        if ($_.Exception.Message -notmatch 'PG_BACKUP_NOT_CURRENT') { throw }
+        Write-Host 'Verified snapshot is no longer current: refreshing backup and independent restore while writes are paused.'
+        Backup-Release $Root $s -Refresh
+        Assert-ReleaseBackupCurrent $Root $s
+    }
+}
+function Set-ReleaseSitePolicy($Root,$s,[switch]$Rollback) {
+    Set-ReleasePolicyFields $s
+    if ($s.requiredSitePolicy -ne 1) { return }
+    $observed=Invoke-ReleasePolicyCheck $Root $s
+    $wanted=if ($Rollback) { 'legacy' } else { 'installed' }
+    if ($observed.policy_state -eq $wanted) {
+        # No DDL: publication has its own final current-backup gate. A code
+        # rollback still needs a current snapshot even if policies are legacy.
+        if ($Rollback) { Ensure-ReleaseCurrentBackup $Root $s } else { Backup-Release $Root $s }
+        Write-Host ('Policies already '+$wanted+'; DDL and policy fingerprint scans will not be repeated.')
+        return
+    }
+    Backup-Release $Root $s
+    $operation=if ($Rollback) { 'rollback-sites' } else { 'upgrade-sites' }
+    $directory=Join-Path $Root ('policy-'+[Guid]::NewGuid().ToString('N'))
+    $s.stage=$operation;Save-ReleaseState $Root $s
+    try {
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$s.proofPath,'-OutputDirectory',$directory,'-Image',$s.imageId)
+    } catch {
+        # Move the existing stale-backup refresh here instead of scanning the
+        # same live DB immediately before change_policies scans it under lock.
+        # Only a confirmed PRE-DDL data mismatch can refresh/re-enter once.
+        # Never retry a connection/DDL/grant/COMMIT/unknown-outcome failure.
+        $original=$_
+        $failurePath=Join-Path $directory 'site-policy.json'
+        $safeRefresh=$false
+        if (Test-Path -LiteralPath $failurePath) {
+            try {
+                $failure=Get-Content -Raw -Encoding UTF8 -LiteralPath $failurePath | ConvertFrom-Json
+                $ddl=@($failure.completed | Where-Object { $_.stage -like 'ddl.*' -or $_.stage -like 'grants.*' })
+                $safeRefresh=$failure.code -ceq 'PG_SITE_POLICY_BACKUP_NOT_CURRENT' -and
+                    $failure.diagnostic.stage -ceq 'backup.current' -and $failure.rollback_confirmed -eq $true -and
+                    $failure.transaction_committed -is [bool] -and $failure.transaction_committed -eq $false -and $ddl.Count -eq 0
+            } catch { $safeRefresh=$false }
+        }
+        if (-not $safeRefresh) { throw $original }
+        Write-Host 'Pre-DDL snapshot differs from the verified backup; refreshing backup/independent restore once while writes are paused.'
+        Backup-Release $Root $s -Refresh
+        $directory=Join-Path $Root ('policy-'+[Guid]::NewGuid().ToString('N'))
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$s.proofPath,'-OutputDirectory',$directory,'-Image',$s.imageId)
+    }
+    $report=Read-ReleasePolicyReport $directory
+    $integrity=$report.status -eq 'verified' -and $report.business_tables_verified -eq 16
+    $noChange=$report.status -eq 'already_applied' -and $report.policy_changed -eq $false -and $report.business_tables_verified -eq 0
+    if ($report.policy_state -ne $wanted -or -not $report.business_data_unchanged -or -not ($integrity -or $noChange)) { Fail-Release 'POLICY_CHANGE_UNCONFIRMED' }
+    $s.policyReport=Join-Path $directory 'site-policy.json';Save-ReleaseState $Root $s
+}
+
 function Publish-Release($Root,$s) {
+    Set-ReleasePolicyFields $s
+    if ($s.requiredSitePolicy -eq 1) {
+        $ready=Invoke-ReleasePolicyCheck $Root $s
+        if ($ready.policy_state -ne 'installed') { Fail-Release 'SITE_POLICIES_NOT_INSTALLED_RUN_UPGRADE' }
+    }
     $s.stage='publish';Save-ReleaseState $Root $s
     $delivery=Join-Path $Root 'delivery'
     if ((Invoke-ReleaseGit $delivery @('rev-parse','HEAD')).Text.Trim() -cne $s.commit) { Fail-Release 'DELIVERY_CHANGED' }
@@ -342,8 +515,21 @@ function Rollback-Release($Root,$s) {
     Invoke-ReleaseGit $delivery @('fetch','origin') | Out-Null
     $remote=(Invoke-ReleaseGit $delivery @('rev-parse','origin/master')).Text.Trim()
     if ($s.rollback -and $remote -eq $s.rollback) { Write-Host 'Rollback code already sent.';return }
+    if ($remote -ceq $s.before -and -not $s.published) {
+        # An upgrade can commit while subsequent publication is refused. Revert
+        # only policies after the same backup/current-state gates; do not send code.
+        Set-ReleaseSitePolicy $Root $s -Rollback
+        Write-Host 'Unpublished release cancelled: previous policies verified; no code sent and no business rows restored.'
+        return
+    }
     if ($remote -cne $s.commit) { Fail-Release 'REMOTE_ADVANCED' }
     Export-ReleaseTree $delivery $s.before (Join-Path $Root 'rollback-source') $s.oldBuild
+    Set-ReleasePolicyFields $s
+    if ($s.requiredSitePolicy -eq 1) {
+        Set-ReleaseSitePolicy $Root $s -Rollback
+        $s.rollbackBackup=$s.backupPath;$s.rollbackBackupStartedAt=$s.backupStartedAt
+        Save-ReleaseState $Root $s
+    }
     $backupValid=$false
     if ($s.rollbackBackup -and (Test-Path -LiteralPath $s.rollbackBackup)) {
         Get-ReleaseBackupPackage $s.rollbackBackup | Out-Null
@@ -368,10 +554,17 @@ function Rollback-Release($Root,$s) {
     Write-Host 'Previous code sent; current PostgreSQL data was not replaced.'
 }
 
-if ($LibraryOnly) { return }
+function Invoke-OwnerReleaseMain {
 $preferences=Join-Path $env:LOCALAPPDATA 'INSTRAKT/owner-release-preferences.json'
 $lock=$null
 try {
+    if ($Action -eq 'Prepare' -and -not $ExpectedSha) {
+        $infoPath=Join-Path $PSScriptRoot '../release-info.json'
+        if (Test-Path -LiteralPath $infoPath) {
+            $info=Get-Content -Raw -Encoding UTF8 -LiteralPath $infoPath | ConvertFrom-Json
+            $ExpectedSha=$info.source_sha;$ExpectedProductionSha=$info.production_base
+        }
+    }
     foreach ($program in @('git','docker')) { if (-not (Get-Command $program -ErrorAction SilentlyContinue)) { Fail-Release 'PREREQUISITE_MISSING' } }
     if (-not $WorkDirectory) {
         if ($Action -eq 'Prepare' -and $ExpectedSha -cmatch '^[a-f0-9]{40}$') { $WorkDirectory=Join-Path $env:LOCALAPPDATA ('INSTRAKT/Release-'+$ExpectedSha.Substring(0,12)) }
@@ -411,6 +604,14 @@ try {
             Save-ReleaseState $WorkDirectory $saved
         }
         $saved.backupEnv=$BackupEnv
+        Set-ReleasePolicyFields $saved
+        $saved.requiredSitePolicy=if (Test-Path -LiteralPath (Join-Path $SourceDirectory 'server/site_passports.py')) { 1 } else { 0 }
+        if ($saved.requiredSitePolicy -eq 1) {
+            $saved.adminEnv=Get-ReleaseAdminEnv $AdminEnv $saved.adminEnv $BackupEnv
+            $saved.adminEnvHash=(Get-FileHash $saved.adminEnv).Hash.ToLowerInvariant()
+            Import-ReleaseBackup $WorkDirectory $saved $preferences
+            Save-ReleaseState $WorkDirectory $saved
+        }
         $source=Join-Path $WorkDirectory 'source'
         if (-not (Test-Path -LiteralPath $source)) {
             $attempt=$source+'.attempt-'+[Guid]::NewGuid().ToString('N')
@@ -424,13 +625,24 @@ try {
         if ((Get-FileHash (Join-Path $source 'amvera.yml')).Hash -cne (Get-FileHash (Join-Path $WorkDirectory 'before/amvera.yml')).Hash) { Fail-Release 'AMVERA_CONFIGURATION_DIFFERS' }
         Prepare-ReleaseDelivery $WorkDirectory $saved
         Ensure-ReleaseImage $WorkDirectory $saved
+        Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
+        $saved.stage='prepared';Save-ReleaseState $WorkDirectory $saved
         New-PrivateReleaseDirectory (Split-Path -Parent $preferences)
         $prefs=[pscustomobject]@{backupEnv=$BackupEnv;workDirectory=$WorkDirectory}
         [IO.File]::WriteAllText($preferences,($prefs | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
         Write-Host ('PREPARED: '+$saved.sha+'; state: '+$statePath)
     } else {
         $saved=Read-ReleaseState $WorkDirectory
-        if ($Action -eq 'Status') {
+        Set-ReleasePolicyFields $saved
+        if (Test-Path -LiteralPath (Join-Path $WorkDirectory 'source/server/site_passports.py')) { $saved.requiredSitePolicy=1 }
+        $kitInfo=Join-Path $PSScriptRoot '../release-info.json'
+        if ($Action -ne 'Status' -and (Test-Path -LiteralPath $kitInfo)) {
+            $kitSha=(Get-Content -Raw -Encoding UTF8 $kitInfo | ConvertFrom-Json).source_sha
+            if ($kitSha -cne $saved.sha) { Fail-Release 'NEW_KIT_REQUIRES_PREPARE' }
+        }
+        if ($Action -eq 'Check') {
+            Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
+        } elseif ($Action -eq 'Status') {
             Write-Host ('Source: '+$saved.sha+'; delivery: '+$saved.commit+'; image: '+$saved.imageId)
             Write-Host ('Backup started: '+$saved.backupStartedAt+'; restore verified: '+$saved.verifiedAt)
             try { Assert-ReleaseBackup $saved;Write-Host 'Backup gate: PASS (hashes, 16 tables, config and age <=60 minutes)' } catch { Write-Host 'Backup gate: NOT READY; run Backup -WritesPaused, or -RefreshBackup after work resumed.' }
@@ -439,7 +651,11 @@ try {
             Test-ReleaseSource (Join-Path $WorkDirectory 'source') $saved.sha | Out-Null
             Assert-ReleaseRemote $saved.repository
             if ((Get-ReleaseImageId $saved.image) -cne $saved.imageId) { Fail-Release 'IMAGE_CHANGED_RUN_PREPARE' }
-            if ($Action -eq 'Backup') {
+            if ($Action -eq 'Upgrade') {
+                Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
+                Set-ReleaseSitePolicy $WorkDirectory $saved
+                Write-Host 'POLICIES VERIFIED: no code published. Confirm publication separately.'
+            } elseif ($Action -eq 'Backup') {
                 Backup-Release $WorkDirectory $saved -Refresh:$RefreshBackup
                 Write-Host 'BACKUP VERIFIED: PG17, all 16 tables, independent local restore.'
             } elseif ($Action -eq 'Publish') {
@@ -456,6 +672,14 @@ try {
     $code=if ($_.Exception.Message -match 'KSU_RELEASE_[A-Z_]+') { $Matches[0] } else { 'KSU_RELEASE_OPERATION_FAILED' }
     if ($saved) { try { $saved.lastError=$code;Save-ReleaseState $WorkDirectory $saved } catch {} }
     $stage=if ($saved) { $saved.stage } else { 'preflight' }
-    Write-Error ($Action+'/'+$stage+': '+$code+'. State and private outputs retained; repeat the same action after correction. No automatic deployment or reset.') -ErrorAction Continue
+    $safeDetail=''
+    if ($_.Exception.Message -match 'stage=([a-zA-Z0-9_.-]+)') { $safeDetail+='; stage='+$Matches[1] }
+    if ($_.Exception.Message -match 'sqlstate=([A-Z0-9]{5}|none)') { $safeDetail+='; sqlstate='+$Matches[1] }
+    Write-Error ($Action+'/'+$stage+': '+$code+$safeDetail+'. State and private outputs retained; repeat the same action after correction. No automatic deployment or reset.') -ErrorAction Continue
     exit 1
 } finally { if ($lock) { $lock.Dispose() } }
+
+}
+
+if ($LibraryOnly) { return }
+Invoke-OwnerReleaseMain

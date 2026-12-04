@@ -1,0 +1,218 @@
+name: Release 2 site passports and KSU access
+on:
+  pull_request:
+    branches: [fix/release-tooling-stability]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release2-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt pytest
+      - run: python -m compileall -q server tests
+      - run: node --check release_online/site_passports.js && node --check release_online/app.js && node --check release_online/sync.js
+      - name: Passport contracts, security and accepted feature regressions
+        run: python -m unittest -v tests.test_pg_operations tests.test_site_passports tests.test_production_init tests.test_api tests.test_viewer tests.test_visit_link tests.test_visits tests.test_calendar tests.test_offline_release tests.test_release_tooling tests.test_writeoff_pilot
+      - run: python -m pytest -q tests/test_inventory_plan.py
+      - name: Preserve PR52 business source and interface during ACL repair
+        run: |
+          python - <<'PY'
+          import subprocess
+          paths=subprocess.check_output(['git','diff','--name-only','e733af976cabddea52a2b4f548fbc92a49f93aae','HEAD','--','server','release_online','offline','deploy/managed_postgres'],text=True).splitlines()
+          allowed={'server/pg_operations.py','server/site_policy_contract.py','server/site_passports.py','server/managed_pg.py','server/pg_admin.py'}
+          assert set(paths)<=allowed, 'Unrelated business/UI source changed: '+str(set(paths)-allowed)
+          PY
+      - name: Preserve accepted finding drafts, linking and release tooling source
+        run: git diff --exit-code 487574e6e0c547dad915401d9e7779bbe799a372 HEAD -- release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py deploy/release_candidate/bundle.py
+  windows-standard-user-acl:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Real standard Windows account, DACL-only, existing protected SACL and retry
+        shell: powershell
+        run: ./tests/windows_acl_account.ps1 -ReportDirectory "$env:RUNNER_TEMP\standard-user-acl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-Standard-User-ACL
+          path: ${{ runner.temp }}/standard-user-acl
+          retention-days: 30
+  native-windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native Windows PowerShell 5 parser and actual Git lifecycle
+        shell: powershell
+        env:
+          KSU_TEST_REPORT: ${{ runner.temp }}\release-windows.json
+        run: |
+          foreach ($file in @('tools/Invoke-OwnerRelease.ps1','tools/Invoke-ManagedPostgres.ps1','tools/Test-ManagedPostgresBackup.ps1','tests/windows_release_tooling.Tests.ps1')) {
+              $tokens=$null;$errors=$null
+              [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file),[ref]$tokens,[ref]$errors) | Out-Null
+              if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ };exit 1 }
+          }
+          ./tests/windows_managed_guards.Tests.ps1
+          ./tests/windows_backup_policy.Tests.ps1
+          ./tests/windows_release_tooling.Tests.ps1
+      - name: Exact source exporter on native Windows
+        shell: powershell
+        run: |
+          $sha=(git rev-parse HEAD).Trim()
+          python -m deploy.release_candidate.bundle --profile postgresql --ref $sha --output "$env:RUNNER_TEMP\release-source"
+          if ($LASTEXITCODE -ne 0) { throw 'Source export failed' }
+          python -m deploy.release_candidate.bundle --verify "$env:RUNNER_TEMP\release-source"
+          if ($LASTEXITCODE -ne 0) { throw 'Source verification failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-Windows-Release-Checks
+          path: ${{ runner.temp }}/release-windows.json
+          retention-days: 14
+
+  postgres-ui-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Exact PR51 policy upgrade, PG17 roles, actual UI and independent restore
+        run: python -m tests.site_passports_acceptance --output "$RUNNER_TEMP/release2-checks"
+      - name: Accepted finding draft regression on the candidate
+        run: python -m tests.finding_drafts_browser --output "$RUNNER_TEMP/finding-drafts-regression"
+      - name: Build exact release image without deploy
+        run: |
+          python -m deploy.release_candidate.bundle --profile postgresql --ref "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/release-source"
+          docker build -t instrakt-release2:test -f "$RUNNER_TEMP/release-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/release-source"
+      - name: Protected read-only container and actual owner PowerShell backup/restore
+        run: python -m tests.release_tools_container --image instrakt-release2:test --output "$RUNNER_TEMP/release2-checks/protected-backup.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Release2-PG17-UI-Screenshots
+          path: ${{ runner.temp }}/release2-checks
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Release2-FindingDrafts-Regression
+          path: ${{ runner.temp }}/finding-drafts-regression
+          retention-days: 30
+  policy-upgrade-175:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Exact candidate image for administrative operation
+        id: policy_image
+        run: |
+          python -m deploy.release_candidate.bundle --profile postgresql --ref "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/policy-source"
+          docker build -t instrakt-policy:test -f "$RUNNER_TEMP/policy-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/policy-source"
+      - name: PostgreSQL 17.5 and Amvera ingress operation comparison
+        run: python -m tests.policy_upgrade_probe --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe"
+      - name: Actual owner lifecycle against disposable PostgreSQL 17.5 and local Git
+        if: ${{ !cancelled() && steps.policy_image.outcome == 'success' }}
+        run: |
+          python -m tests.owner_release_e2e --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe/large-1"
+          python -m tests.owner_release_e2e --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe/large-2"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PG175-Policy-Operation
+          path: ${{ runner.temp }}/policy-probe
+          retention-days: 30
+  owner-package:
+    needs: [targeted,native-windows,windows-standard-user-acl,postgres-ui-restore,policy-upgrade-175]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Single next-release kit, no data, no deployment
+        run: |
+          python - <<'PY'
+          import hashlib,json,os,shutil,subprocess
+          from pathlib import Path
+          from deploy.release_candidate.bundle import export,verify
+          root=Path(os.environ['RUNNER_TEMP'])/'Release2-Owner-Kit';root.mkdir()
+          sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          export(sha,root/'app-source','postgresql')
+          tools=root/'owner-tools';tools.mkdir()
+          for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
+              shutil.copyfile(Path('tools')/name,tools/name)
+          guide=Path('docs/RELEASE2_SITE_PASSPORTS.md').read_text()
+          guide=guide.replace("$ReleaseSha = (Get-Content -Raw .\\release-info.json | ConvertFrom-Json).source_sha", "$ReleaseSha = '"+sha+"'")
+          (root/'README-RU.md').write_text(guide)
+          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'1f484d0a89d93d71f02134008dada42f7197207f','required_site_policy':1,'policy_migration_automatic':False,'production_updated':False,'corporate_data_included':False},indent=2)+'\n')
+          assert verify(root/'app-source')==sha
+          (root/'tooling-sha256.json').write_text(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()},indent=2)+'\n')
+          print('Verified next-release source/tooling SHA: '+sha)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Release2-Owner-Kit
+          path: ${{ runner.temp }}/Release2-Owner-Kit/
+          include-hidden-files: true
+          retention-days: 14
+      - uses: actions/download-artifact@v4
+        with:
+          name: Release2-Owner-Kit
+          path: ${{ runner.temp }}/downloaded-tools
+      - name: Verify downloaded bytes
+        run: |
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          from deploy.release_candidate.bundle import verify
+          root=Path(os.environ['RUNNER_TEMP'])/'downloaded-tools'
+          expected=json.loads((root/'tooling-sha256.json').read_text())
+          actual={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and p.name!='tooling-sha256.json'}
+          assert actual==expected
+          print(verify(root/'app-source'))
+          PY

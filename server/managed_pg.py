@@ -138,7 +138,7 @@ def verify_report(dsn,path):
 
 def main():
     import argparse,sys
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('operation',choices=('bootstrap','init-schema','init-production','template','probe','migrate','verify','preflight','backup','restore'))
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('operation',choices=('bootstrap','init-schema','init-production','template','probe','migrate','verify','preflight','backup','restore','upgrade-sites','rollback-sites','check-sites','site-policy-state'))
     parser.add_argument('--source');parser.add_argument('--output');parser.add_argument('--report');parser.add_argument('--role',choices=('runtime','admin','backup','bootstrap'),default='runtime')
     args=parser.parse_args()
     try:
@@ -146,8 +146,14 @@ def main():
             from .production_init import template
             atomic_json(Path(args.output),template(),exclusive=True)
             print(json.dumps({'template_written':True,'owner_approval_required':True}));return
-        key={'bootstrap':'KSU_PG_BOOTSTRAP_DSN','init-schema':'KSU_PG_ADMIN_DSN','init-production':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN','verify':'KSU_PG_BACKUP_DSN','restore':'KSU_PG_ADMIN_DSN','migrate':'KSU_PG_ADMIN_DSN'}.get(args.operation,{'runtime':'KSU_DATABASE_URL','admin':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN','bootstrap':'KSU_PG_BOOTSTRAP_DSN'}[args.role])
-        dsn=binding(key);transport(dsn)
+        key={'bootstrap':'KSU_PG_BOOTSTRAP_DSN','init-schema':'KSU_PG_ADMIN_DSN','init-production':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN','verify':'KSU_PG_BACKUP_DSN','restore':'KSU_PG_ADMIN_DSN','migrate':'KSU_PG_ADMIN_DSN','upgrade-sites':'KSU_PG_ADMIN_DSN','rollback-sites':'KSU_PG_ADMIN_DSN'}.get(args.operation,{'runtime':'KSU_DATABASE_URL','admin':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN','bootstrap':'KSU_PG_BOOTSTRAP_DSN'}[args.role])
+        policy_operation=args.operation in ('upgrade-sites','rollback-sites','check-sites','site-policy-state')
+        if policy_operation:
+            from .pg_operations import Trace
+            trace=Trace(args.output)
+            with trace.step('configuration'):
+                dsn=binding(key);transport(dsn)
+        else:dsn=binding(key);transport(dsn)
         if args.operation=='probe':
             with connect(dsn,connect_timeout=10) as con:result={'connected':True,'server_major':con.info.server_version//10000,**session_transport(con)}
         elif args.operation=='bootstrap':result=bootstrap(dsn,json.load(sys.stdin))
@@ -157,6 +163,15 @@ def main():
         elif args.operation=='init-production':
             from .production_init import initialize as setup
             result=setup(dsn,json.loads(Path(args.source).read_text(encoding='utf-8-sig')),args.output)
+        elif args.operation in ('upgrade-sites','rollback-sites'):
+            from .site_passports import change_policies,verified_proof
+            with trace.step('backup.proof'):proof=verified_proof(args.source)
+            result=change_policies(dsn,rollback=args.operation=='rollback-sites',proof=proof,trace=trace)
+            result={k:v for k,v in result.items() if k not in ('tables','policy_catalog','completed')}
+        elif args.operation in ('check-sites','site-policy-state'):
+            from .site_passports import readiness
+            result=readiness(dsn,args.role,trace=trace)
+            result={k:v for k,v in result.items() if k not in ('tables','policy_catalog','completed')}
         elif args.operation=='migrate':
             if os.getenv('KSU_DEPLOYMENT_PROFILE')=='production':raise ValueError('Clean production pilot forbids SQLite migration')
             result=migrate(args.source,dsn,args.output)

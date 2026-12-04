@@ -34,20 +34,33 @@ def canonical(row):
 
 
 def fingerprints(connection,postgres=False,tables=None):
+    # Shared by dump, independent restore, current-backup verification and policy
+    # transactions. Keep canonical bytes/order/fetch sizes identical everywhere.
     result={}
     for table in tables or TABLES:
         order=KEYS[table]
         if postgres and table!='audit':order=','.join(column+' COLLATE "C"' for column in order.split(','))
         query='select * from '+('ksu.' if postgres else '')+table+' order by '+order
-        if postgres:
-            cursor=connection.cursor(name='verify_'+table);cursor.itersize=1 if table in ('media','imports') else 64;cursor.execute(query)
-        else:cursor=connection.execute(query)
-        digest=hashlib.sha256();count=0
-        for row in cursor:
-            digest.update(canonical(row));digest.update(b'\n');count+=1
-        cursor.close();result[table]={'count':count,'sha256':digest.hexdigest()}
+        cursor=None
+        try:
+            if postgres:
+                cursor=connection.cursor(name='verify_'+table)
+                cursor.itersize=1 if table in ('media','imports') else 64
+                cursor.execute(query)
+            else:cursor=connection.execute(query)
+            digest=hashlib.sha256();count=0
+            for row in cursor:
+                digest.update(canonical(row));digest.update(b'\n');count+=1
+        except BaseException:
+            # Preserve the original SQLSTATE even if a failed socket prevents
+            # closing its portal. The caller rolls back/closes the connection.
+            if cursor is not None:
+                try:cursor.close()
+                except Exception:pass
+            raise
+        else:cursor.close()
+        result[table]={'count':count,'sha256':digest.hexdigest()}
     return result
-
 
 def grant_runtime(connection,role):
     ident=sql.Identifier(role)
@@ -70,6 +83,8 @@ def grant_runtime(connection,role):
     connection.execute(sql.SQL('GRANT INSERT,UPDATE,DELETE ON ksu.sessions,ksu.attempts TO {}').format(ident))
     for function in ('actor_id()','actor_role()','accessible(text)','json_extract(text,text)','import_exists(text)','import_styles(text)','state_revision()','import_created_at(text)','viewer_records()','viewer_media_links()','viewer_media(text,boolean)','viewer_read_version()'):
         connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.'+function+' TO {}').format(ident))
+    if connection.execute("select to_regprocedure('ksu.site_passport_version()')").fetchone()[0] is not None:
+        connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.site_passport_version() TO {}').format(ident))
     # A restored PR40 database includes this feature marker in pg_dump. The
     # restore path revokes PUBLIC function EXECUTE, then must restore the
     # runtime-specific grant; older v4 backups may not contain the marker.
@@ -110,6 +125,7 @@ def upgrade_schema(connection):
     if version!=SCHEMA_VERSION:raise ValueError('Unsupported schema version')
     from .viewer_schema import read_functions
     connection.execute(read_functions())
+    connection.execute((ROOT/'server/postgres/006_site_passports.sql').read_text())
 
 
 def upgrade(dsn,role,backup_role=None):

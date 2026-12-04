@@ -17,7 +17,7 @@ def get_record(con, collection, ident):
 
 
 def accessible(con, actor, site):
-    return actor['role']=='manager' or bool(con.execute('select 1 from user_sites where user_id=? and site_id=?',
+    return actor['role'] in ('manager','inspector') or bool(con.execute('select 1 from user_sites where user_id=? and site_id=?',
                                                      (actor['id'],site)).fetchone())
 
 
@@ -103,11 +103,14 @@ def save_record(con, actor, collection, ident, payload, expected_version):
             fail('Завершённые и отменённые выезды неизменяемы',403)
     if (old['version'] if old else 0) != expected_version:
         fail('Запись изменена другим пользователем. Обновите данные и сравните изменения.',409)
-    if old and actor['role']=='inspector' and collection not in ('visits','inspections','inventoryLines') and old['author_id']!=actor['id']:
+    if old and actor['role']=='inspector' and collection not in ('sites','visits','inspections','inventoryLines') and old['author_id']!=actor['id']:
         fail('Можно изменять только собственные записи',403)
     if old and collection=='inspections':
         fail('Завершённый акт неизменяем',403)
     raw = {k:v for k,v in payload.items() if k not in ('id','version','createdBy','createdAt','updatedAt')}
+    archive_only=collection=='sites' and old is not None and set(raw)=={'isArchived'}
+    if archive_only:
+        raw={**json.loads(old['data']),**raw}
     if collection=='visits' and actor['role']=='inspector':
         if raw.get('assignedTo',actor['id'])!=actor['id']:
             fail('Нельзя назначать выезд другому исполнителю',403)
@@ -118,6 +121,7 @@ def save_record(con, actor, collection, ident, payload, expected_version):
         data = MODELS[collection].model_validate(raw).model_dump(mode='json')
     except ValidationError:
         fail('Проверьте поля записи: формат, обязательные значения и допустимые числа')
+    if archive_only:data=raw
     before = json.loads(old['data']) if old else None
     site = data.get('siteId')
     if collection=='inventoryLines':
@@ -157,12 +161,16 @@ def save_record(con, actor, collection, ident, payload, expected_version):
             fail('Объект не найден')
         if not accessible(con,actor,site):
             fail('Объект не назначен пользователю',403)
-    if collection in ('sites','questions') and actor['role']!='manager':
+    if collection=='questions' and actor['role']!='manager':
         fail('Справочники доступны только руководителю',403)
     if collection=='sites':
-        for row in con.execute("select id,data from records where collection='sites' and id!=?", (ident,)):
-            if json.loads(row['data'])['name'].casefold()==data['name'].casefold():
-                fail('Название объекта уже существует',409)
+        if actor['role'] not in ('manager','inspector'):fail('Нет прав на изменение паспорта',403)
+        if not archive_only and any(not data[key] for key in ('name','code','storekeeper','pm')):
+            fail('Заполните название, код, ФИО кладовщика и руководителя проекта')
+        if not archive_only:
+            for row in con.execute("select id,data from records where collection='sites' and id!=?", (ident,)):
+                if json.loads(row['data'])['name'].casefold()==data['name'].casefold():
+                    fail('Название объекта уже существует',409)
     if collection=='inspections':
         from .offline import current_checklist, checklist
         version=checklist(con,data['checklistVersion']) if data['checklistVersion'] else current_checklist(con)
@@ -233,6 +241,8 @@ def save_record(con, actor, collection, ident, payload, expected_version):
         if not assignee or assignee['role']=='viewer' or not accessible(con,dict(assignee),site):
             fail('Исполнителю не назначен объект')
         data['assignee']=assignee['name']
+        if (not old or before['siteId']!=site) and json.loads(get_record(con,'sites',site)['data']).get('isArchived'):
+            fail('Для нового выезда выберите активный объект',409)
         if not old and data['status']!='planned':
             fail('Новый выезд должен быть запланирован',403)
         if before and data['status']!='planned':

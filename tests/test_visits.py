@@ -71,16 +71,16 @@ class Visits(unittest.TestCase):
         self.assertEqual(len(self.history()),3)
         self.assertEqual(self.state()['visits'][0]['status'],'cancelled')
 
-    def test_foreign_site_and_assignee_are_forbidden(self):
+    def test_all_sites_available_but_foreign_assignee_forbidden(self):
         for target in ('manager','unknown',None):
             self.assertEqual(self.change(self.inspector,'visits',{'siteId':'s1','date':'2026-11-04','assignedTo':target}).status_code,403)
         record=self.visit()
         self.assertEqual(self.edit(record,assignedTo='manager').status_code,403)
         with self.app.state.db.connect() as con:
             con.execute("delete from user_sites where user_id='inspector' and site_id='s2'")
-        self.assertEqual(self.change(self.inspector,'visits',{'siteId':'s2','date':'2026-11-04'}).status_code,403)
-        self.assertEqual(self.edit(record,siteId='s2').status_code,403)
-        self.assertEqual(len(self.history()),1)
+        self.assertEqual(self.change(self.inspector,'visits',{'siteId':'s2','date':'2026-11-04'}).status_code,200)
+        self.assertEqual(self.edit(record,siteId='s2').status_code,200)
+        self.assertEqual(len(self.history()),2)
 
     def test_current_inspector_id_is_used_instead_of_demo_login(self):
         with self.app.state.db.connect() as con:
@@ -94,7 +94,9 @@ class Visits(unittest.TestCase):
             self.assertEqual(record['assignedTo'],'inspector-two')
             self.assertEqual(record['createdBy'],'inspector-two')
             self.assertEqual(self.edit(record,goal='Чужая запись').status_code,403)
-            self.assertEqual(self.edit(record,client,siteId='s2').status_code,403)
+            moved=self.edit(record,client,siteId='s2')
+            self.assertEqual(moved.status_code,200,moved.text)
+            record=next(v for v in moved.json()['visits'] if v['id']==record['id'])
             self.assertEqual(self.edit(record,client,date='2026-11-10').status_code,200)
         finally:
             client.close()
@@ -130,7 +132,7 @@ class Visits(unittest.TestCase):
             self.assertEqual(set(person),{'id','name','siteIds'})
         with self.app.state.db.connect() as con:
             con.execute("delete from user_sites where user_id='inspector' and site_id='s2'")
-        self.assertEqual(self.change(self.manager,'visits',{'siteId':'s2','date':'2026-11-04'}).status_code,422)
+        self.assertEqual(self.change(self.manager,'visits',{'siteId':'s2','date':'2026-11-04'}).status_code,200)
 
     def test_cancellation_reason_and_status_shortcuts_rejected_without_audit(self):
         record=self.visit()

@@ -27,7 +27,7 @@ def pilot(origin='http://testserver'):
             for a in accounts.values():con.execute('insert into users values(?,?,?,?,?,1)',(a['id'],a['username'],a['name'],a['role'],password_hash(a['password'])))
             for role in ('inspector','viewer'):con.execute('insert into user_sites values(?,?)',(role,'s1'))
             manager=accounts['manager'];con.execute("select set_config('ksu.actor',?,true)",('manager',))
-            for ident,name in [('s1','ДЕМО · Склад Север'),('s2','ДЕМО · Склад Юг')]:save_record(con,manager,'sites',ident,{'name':name,'code':ident},0)
+            for ident,name in [('s1','ДЕМО · Склад Север'),('s2','ДЕМО · Склад Юг')]:save_record(con,manager,'sites',ident,{'name':name,'code':ident,'storekeeper':'ДЕМО · Кладовщик','pm':'ДЕМО · РП'},0)
             for q in QUESTIONS:save_record(con,manager,'questions',q['id'],{k:v for k,v in q.items() if k!='id'},0)
             current_checklist(con)
         values={'KSU_DATABASE_URL':pg['source']['runtime'],'KSU_WORK_DIR':str(pg['root']/'work'),'KSU_WRITEOFF_ANALYTICS_ENABLED':'on',

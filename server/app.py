@@ -303,9 +303,9 @@ def create_app(path=None, origin=None, secure=None):
             else:
                 records=con.execute('''select a.* from audit a join (select collection,id,author_id,site_id,data from records union all select 'decisions',id,author_id,site_id,data from decision_records union all select 'decisionVersions',id,author_id,site_id,'{}' from decision_documents) r on r.collection=a.collection and r.id=a.record_id
                 where a.seq<? and (?='' or a.collection=?) and (?='' or a.record_id=?)
-                and (?='manager' or ((r.collection='decisionVersions' or r.author_id=? or (r.collection='visits' and json_extract(r.data,'$.assignedTo')=?))
-                and exists(select 1 from user_sites us where us.user_id=? and us.site_id=r.site_id)))
-                order by a.seq desc limit 100''',(before,collection,collection,record_id,record_id,actor['role'],actor['id'],actor['id'],actor['id'])).fetchall()
+                and (?='manager' or ((r.collection in ('sites','decisionVersions') or r.author_id=? or (r.collection='visits' and json_extract(r.data,'$.assignedTo')=?))
+                and (? in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=? and us.site_id=r.site_id))))
+                order by a.seq desc limit 100''',(before,collection,collection,record_id,record_id,actor['role'],actor['id'],actor['id'],actor['role'],actor['id'])).fetchall()
             names={r['id']:r['name'] for r in con.execute('select id,name from users')}
             return [{**dict(r),'actor':names.get(r['actor_id'],'Система'),
                      'before':json.loads(r['before_json']) if r['before_json'] else None,
@@ -506,7 +506,7 @@ def create_app(path=None, origin=None, secure=None):
         return StreamingResponse(data(),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="import-errors.csv"'})
 
     def decision_scope(actor,site,document='',history=False,version=0,source_id=''):
-        clause="(?='manager' or exists(select 1 from user_sites us where us.user_id=? and us.site_id=d.site_id)) and (?='' or d.site_id=?)"
+        clause="(? in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=? and us.site_id=d.site_id)) and (?='' or d.site_id=?)"
         params=(actor['role'],actor['id'],site,site)
         if document:
             clause+=' and exists(select 1 from decision_entries entry where entry.record_id=d.id and entry.document_id=?)';params+=(document,)
@@ -530,7 +530,7 @@ def create_app(path=None, origin=None, secure=None):
         actor=auth(request)
         if page<1 or not 1<=limit<=100 or len(q)>200:fail('Некорректная страница или поиск')
         with db.connect(actor) as con:
-            clause="(?='manager' or exists(select 1 from user_sites us where us.user_id=? and us.site_id=doc.site_id)) and (?='' or doc.site_id=?) and (?='' or doc.label like ?)"
+            clause="(? in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=? and us.site_id=doc.site_id)) and (?='' or doc.site_id=?) and (?='' or doc.label like ?)"
             params=(actor['role'],actor['id'],site,site,q,'%'+q+'%')
             count=con.execute('select count(*) from decision_documents doc where '+clause,params).fetchone()[0]
             rows=con.execute('''select doc.*,(select max(number) from decision_versions where document_id=doc.id) as version,
@@ -688,7 +688,7 @@ def create_app(path=None, origin=None, secure=None):
                 return Response(html,media_type='text/html')
             return FileResponse(ROOT/'release_online'/filename if release_policy and (ROOT/'release_online'/filename).is_file() else ROOT/filename)
         return asset
-    for route,filename in [('/visit_link.js','release_online/visit_link.js'),('/finding_drafts.js','release_online/finding_drafts.js'),('/checklists.js','release_online/checklists.js'),('/viewer.js','release_online/viewer.js'),('/assets/instrakt-logo.svg','assets/instrakt-logo.svg'),('/','index.html'),('/index.html','index.html'),('/app.js','app.js'),('/sync.js','sync.js'),('/decisions.js','decisions.js'),('/calendar.js','calendar.js'),('/writeoff_analytics.js','writeoff_analytics.js'),('/writeoff_charts.js','writeoff_charts.js'),('/writeoff_statement.js','writeoff_statement.js'),('/writeoff_charts.css','writeoff_charts.css'),('/inventory-count.js','inventory-count.js'),('/styles.css','styles.css')]:
+    for route,filename in [('/site_passports.js','release_online/site_passports.js'),('/visit_link.js','release_online/visit_link.js'),('/finding_drafts.js','release_online/finding_drafts.js'),('/checklists.js','release_online/checklists.js'),('/viewer.js','release_online/viewer.js'),('/assets/instrakt-logo.svg','assets/instrakt-logo.svg'),('/','index.html'),('/index.html','index.html'),('/app.js','app.js'),('/sync.js','sync.js'),('/decisions.js','decisions.js'),('/calendar.js','calendar.js'),('/writeoff_analytics.js','writeoff_analytics.js'),('/writeoff_charts.js','writeoff_charts.js'),('/writeoff_statement.js','writeoff_statement.js'),('/writeoff_charts.css','writeoff_charts.css'),('/inventory-count.js','inventory-count.js'),('/styles.css','styles.css')]:
         app.add_api_route(route,make_asset(filename),methods=['GET'],include_in_schema=False)
     if release_policy:
         from .offline_release import install as install_release
