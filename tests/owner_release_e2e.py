@@ -76,7 +76,7 @@ def run(image,out):
             docker('run','-d','--name',app_name,*common,'--env-file',str(root/'runtime.env'),
                 '--tmpfs','/work:rw,nosuid,nodev,uid=10001,gid=10001,size=64m','-p',f'127.0.0.1:{port}:8000',
                 '-e','TEST_ORIGIN='+origin,'-e','KSU_RELEASE_BUILD_SHA='+build,'-e','KSU_WORK_DIR=/work',
-                '-e','KSU_DEPLOYMENT_PROFILE=production','-e','KSU_SCHEMA_MODE=verified','-e','KSU_OFFLINE_MODE=off',
+                '-e','KSU_DEPLOYMENT_PROFILE=production','-e','KSU_SCHEMA_MODE=verified','-e','KSU_OFFLINE_MODE=off','-e','KSU_OFFLINE_DEPLOYMENT_ID='+('e'*32),
                 '-e','KSU_VIEWER_ACCESS=enabled','-e','KSU_INVENTORY_PLAN_ENABLED=on','-e','KSU_WRITEOFF_ANALYTICS_ENABLED=on',
                 *(['-w','/prior'] if build==PRODUCTION else []),'--entrypoint','python',image,'-c',code,stdout=subprocess.DEVNULL)
             for _ in range(90):
