@@ -173,7 +173,8 @@ def run(image,out):
                 # The accepted old candidate is under investigation, not a gate
                 # that may suppress testing the fixed owner procedure.
                 assert previous_report['status']=='refused' and 'diagnostic' in previous_report
-                server_log=docker('logs',env['network']+'-source',capture_output=True,text=True).stdout
+                server_output=docker('logs',env['network']+'-source',capture_output=True,text=True)
+                server_log=server_output.stdout+server_output.stderr
                 signals=('idle-in-transaction timeout','transaction timeout','statement timeout','No space left on device','out of memory','Connection reset by peer')
                 comparison={'outcome':'refused','diagnostic':previous_report['diagnostic'],
                     'last_completed':previous_report['completed'][-6:],
@@ -181,6 +182,27 @@ def run(image,out):
                     'server_signals':{phrase:server_log.count(phrase) for phrase in signals}}
             volume['previous_d25_readiness']=comparison
             print('Previous d25 reader comparison: '+json.dumps(comparison),flush=True)
+            # Admin reads using the successful backup's reader/transaction defaults,
+            # on the very same ingress and protected resource limits.
+            reference_name='synthetic-backup-reader-'+uuid4().hex[:8]
+            reference_code="""import json,os
+from pathlib import Path
+from server.pg_transport import connect
+from server.pg_admin import fingerprints
+with connect(os.environ['KSU_PG_ADMIN_DSN'],connect_timeout=10,application_name='ksu-volume-baseline') as con:
+ con.execute('set transaction isolation level repeatable read read only')
+ values=fingerprints(con,True)
+Path('/output/reference.json').write_text(json.dumps(values))
+"""
+            try:
+                reference=docker('run','--rm','--pull','never','--name',reference_name,*common,
+                    '--user',f'{os.getuid()}:{os.getgid()}','--cpus','.5','--memory','1g','--memory-swap','1g',
+                    '--env-file',str(root/'admin.env'),'-v',str(output)+':/output',
+                    '--entrypoint','python',image,'-c',reference_code,capture_output=True,text=True,check=False,timeout=180)
+                assert reference.returncode==0,'Backup-style admin reader failed on controlled ingress'
+                assert json.loads((output/'reference.json').read_text())==baseline
+                volume['backup_style_admin_reader_same_16_fingerprints']=True
+            finally:docker('rm','-f',reference_name,check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             # Actual Prepare -> real backup -> independent protected local PG restore.
             reads_before=table_reads()
             action('Prepare');assert state()['stage']=='prepared'
