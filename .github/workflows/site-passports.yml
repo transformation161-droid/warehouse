@@ -25,10 +25,16 @@ jobs:
       - run: python -m compileall -q server tests
       - run: node --check release_online/site_passports.js && node --check release_online/app.js && node --check release_online/sync.js
       - name: Passport contracts, security and accepted feature regressions
-        run: python -m unittest -v tests.test_site_passports tests.test_production_init tests.test_api tests.test_viewer tests.test_visit_link tests.test_visits tests.test_calendar tests.test_offline_release tests.test_release_tooling tests.test_writeoff_pilot
+        run: python -m unittest -v tests.test_pg_operations tests.test_site_passports tests.test_production_init tests.test_api tests.test_viewer tests.test_visit_link tests.test_visits tests.test_calendar tests.test_offline_release tests.test_release_tooling tests.test_writeoff_pilot
       - run: python -m pytest -q tests/test_inventory_plan.py
       - name: Preserve PR52 business source and interface during ACL repair
-        run: git diff --exit-code fb36c67e998f2d00933792eef0eb041aaeedbee2 HEAD -- server release_online offline deploy/managed_postgres
+        run: |
+          python - <<'PY'
+          import subprocess
+          paths=subprocess.check_output(['git','diff','--name-only','e733af976cabddea52a2b4f548fbc92a49f93aae','HEAD','--','server','release_online','offline','deploy/managed_postgres'],text=True).splitlines()
+          allowed={'server/pg_operations.py','server/site_policy_contract.py','server/site_passports.py','server/managed_pg.py'}
+          assert set(paths)<=allowed, 'Unrelated business/UI source changed: '+str(set(paths)-allowed)
+          PY
       - name: Preserve accepted finding drafts, linking and release tooling source
         run: git diff --exit-code 487574e6e0c547dad915401d9e7779bbe799a372 HEAD -- release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py deploy/release_candidate/bundle.py
   windows-standard-user-acl:

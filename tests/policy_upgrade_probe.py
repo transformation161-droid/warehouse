@@ -23,6 +23,7 @@ PRODUCTION='1f484d0a89d93d71f02134008dada42f7197207f'
 
 
 def metadata(con):
+    con.execute('set local search_path=ksu,pg_catalog')
     functions={}
     for name in ('accessible','record_guard','site_passport_version','viewer_records','viewer_media_links','viewer_media','viewer_read_version'):
         row=con.execute("select prosrc from pg_proc where pronamespace='ksu'::regnamespace and proname=%s",(name,)).fetchone()
