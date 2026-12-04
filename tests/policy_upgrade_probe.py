@@ -43,18 +43,19 @@ def run(image,out):
     result={'production_contacted':False,'synthetic_only':True,'server_version':None,'cases':{},'contracts':{}}
     with environment(amvera=True,image=PG175) as env:
         root=env['root'];legacy=root/'legacy';export(PRODUCTION,legacy,'postgresql')
+        prior=root/'prior';export('e733af976cabddea52a2b4f548fbc92a49f93aae',prior,'postgresql')
         config=root/'private-config.json';config.write_text(json.dumps(approved()))
         output=root/'output';output.mkdir()
         proxy='ksu-policy-ingress-'+uuid4().hex[:8]
         common=['--user',f'{os.getuid()}:{os.getgid()}','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
                 '--tmpfs','/tmp:rw,nosuid,nodev,size=128m','-v',str(env['pki'])+':/tls:ro','-v',str(output)+':/output',
-                '-v',str(legacy)+':/legacy:ro','-v',str(config)+':/input/config.json:ro']
+                '-v',str(legacy)+':/legacy:ro','-v',str(prior)+':/prior:ro','-v',str(config)+':/input/config.json:ro']
         def command(role,operation,*args,old=False,input=None):
             field={'owner':'KSU_PG_BOOTSTRAP_DSN','admin':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN'}[role]
             values=conninfo_to_dict(env['source']['container_'+role]);values.update(host=HOST,sslmode='require');values.pop('sslrootcert',None)
             file=root/(uuid4().hex+'.env');file.write_text(field+'='+make_conninfo(**values)+'\nKSU_PG_TRANSPORT_PROFILE=amvera-external\nKSU_AMVERA_PG_EXTERNAL_HOST='+HOST+'\n');file.chmod(0o600)
             call=docker('run','--rm','-i','--pull','never','--network',env['network'],*common,'--env-file',str(file),
-                *(['-w','/legacy'] if old else []),'--entrypoint','python',image,'-m','server.managed_pg',operation,*args,
+                *(['-w','/prior' if old=='candidate' else '/legacy'] if old else []),'--entrypoint','python',image,'-m','server.managed_pg',operation,*args,
                 check=False,capture_output=True,text=True,input=input)
             return call
         def ok(role,operation,*args,**kwargs):
@@ -101,7 +102,7 @@ def run(image,out):
                 with psycopg.connect(env['source']['admin'],autocommit=True) as holder:
                     holder.execute('select pg_advisory_lock(170009)')
                     assert ok('admin','probe','--role','admin')['connected']
-                    failed=command('admin','upgrade-sites','--source','/output/restore.json')
+                    failed=command('admin','upgrade-sites','--source','/output/restore.json',old='candidate')
                     assert failed.returncode!=0
                     safe=failed.stderr.strip().splitlines()[-1]
                     assert 'Managed PostgreSQL operation refused:' in safe
@@ -110,7 +111,7 @@ def run(image,out):
                 assert facts()==original
                 with psycopg.connect(env['source']['admin']) as con:
                     assert con.execute("select to_regprocedure('ksu.site_passport_version()')").fetchone()[0] is None
-            good=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/upgraded.json')
+            good=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/upgraded.json',old='candidate')
             assert good['business_data_unchanged'] and facts()==original
             with psycopg.connect(env['source']['admin']) as con:result['contracts']['installed-inventory']=metadata(con)
             result['cases']['same_profile_and_image_upgrade_without_contention']={'passed':True}

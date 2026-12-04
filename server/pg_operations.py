@@ -42,10 +42,14 @@ class Trace:
         self.report['stage']=name;self.save();start=time.monotonic()
         try:yield
         except PolicyFailure as error:
+            if name=='transaction.commit':
+                self.report.update(transaction_committed=None,requires_state_check=True)
             self.report.update(status='refused',diagnostic=error.diagnostic,code=error.code);self.save();raise
         except BackupError as error:
             self.report.update(status='refused',diagnostic={'stage':name,'error_type':type(error).__name__,'sqlstate':None,'reason':'BACKUP_GATE_REFUSED'},code=error.code);self.save();raise
         except Exception as error:
+            if name=='transaction.commit':
+                self.report.update(transaction_committed=None,requires_state_check=True)
             safe=PolicyFailure('PG_SITE_OPERATION_REFUSED',name,error)
             self.report.update(status='refused',diagnostic=safe.diagnostic,code=safe.code);self.save()
             raise safe from None

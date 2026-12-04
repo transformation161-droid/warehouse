@@ -1,7 +1,7 @@
 # Owner-local operations only; private env/CA/source files must never be in a Git checkout.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('bootstrap','template','probe','init-schema','init-production','migrate','verify','preflight','backup','restore','upgrade-sites','rollback-sites')][string]$Operation,
+    [Parameter(Mandatory=$true)][ValidateSet('bootstrap','template','probe','init-schema','init-production','migrate','verify','preflight','backup','restore','upgrade-sites','rollback-sites','check-sites','site-policy-state')][string]$Operation,
     [Parameter(Mandatory=$true)][string]$EnvFile,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [string]$Source='',
@@ -90,6 +90,8 @@ switch ($Operation) {
     bootstrap { }
     template { $operationArgs+=@('--output','/work/result/pilot-template.json') }
     init-schema { }
+    check-sites { $operationArgs+=@('--role',$Role,'--output','/work/result/site-policy.json') }
+    site-policy-state { $operationArgs+=@('--role',$Role,'--output','/work/result/site-policy.json') }
     upgrade-sites { $operationArgs+=@('--source','/input/source','--output','/work/result/site-policy.json') }
     rollback-sites { $operationArgs+=@('--source','/input/source','--output','/work/result/site-policy.json') }
     init-production { $operationArgs+=@('--source','/input/source','--output','/work/result/production') }
@@ -106,6 +108,7 @@ $arguments=@('run','--pull','never','--name',$name,'--cpus','0.5','--memory','1g
     '--tmpfs','/tmp:rw,nosuid,nodev,size=32m','--cap-drop','ALL','--security-opt','no-new-privileges',
     '--env-file',$config,'-e','KSU_PG_MIGRATION_DIR=/work','-e','KSU_PG_RESTORE_DIR=/work','-e','TMPDIR=/work')
 $arguments+=$work;$arguments+=$inputMount;$arguments+=@('--mount',"type=bind,src=$configDirectory,dst=/config,readonly",'--entrypoint','python',$imageId,'-m','server.managed_pg');$arguments+=$operationArgs
+$policyOperation=$Operation -in @('check-sites','site-policy-state','upgrade-sites','rollback-sites')
 if ($Operation -eq 'bootstrap') {
     # Only generated service passwords in private JSON; no credentials in argv/env of this shell.
     $payload=Get-Content -Raw -LiteralPath $inputPath
@@ -113,8 +116,35 @@ if ($Operation -eq 'bootstrap') {
     $payload | & docker @arguments
     $payload=$null
     if ($LASTEXITCODE -ne 0) { throw 'Role bootstrap refused. Inspect the new target privately.' }
-} else { Invoke-Docker @arguments }
+} else {
+    if ($policyOperation) {
+        # Retain the safe progress report even on a failed DB transaction or lost session.
+        $operationError=$null
+        try { Invoke-Docker @arguments } catch { $operationError=$_ }
+        try { Invoke-Docker cp "${name}:/work/result/." $target } catch {
+            if (-not $operationError) { throw }
+            Write-Host 'Safe report copy unavailable; retained local container may contain progress.'
+        }
+        if ($operationError) {
+            $reportFile=Join-Path $target 'site-policy.json'
+            if (Test-Path -LiteralPath $reportFile) {
+                try {
+                    $report=Get-Content -Raw -Encoding UTF8 -LiteralPath $reportFile | ConvertFrom-Json
+                    $diagnostic=$report.diagnostic
+                    if ($report.code -cmatch '^PG_SITE_[A-Z_]+$' -and $diagnostic.stage -cmatch '^[a-zA-Z0-9_.-]+$') {
+                        $state=if ($diagnostic.sqlstate -cmatch '^[A-Z0-9]{5}$') { $diagnostic.sqlstate } else { 'none' }
+                        Write-Host ('SAFE POLICY DIAGNOSTIC: '+$report.code+'; stage='+$diagnostic.stage+'; sqlstate='+$state+'; type='+$diagnostic.error_type+'; reason='+$diagnostic.reason+'; transaction_committed='+$report.transaction_committed)
+                        throw ($report.code+'; stage='+$diagnostic.stage+'; sqlstate='+$state)
+                    }
+                } catch {
+                    if ($_.Exception.Message -match '^PG_SITE_') { throw }
+                }
+            }
+            throw $operationError
+        }
+    } else { Invoke-Docker @arguments }
+}
 if ($inputPath -and (Get-FileHash -Algorithm SHA256 -LiteralPath $inputPath).Hash -ne $before) { throw 'Input checksum changed; do not activate.' }
-Invoke-Docker cp "${name}:/work/result/." $target
+if (-not $policyOperation) { Invoke-Docker cp "${name}:/work/result/." $target }
 Write-Host "Operation completed: $Operation . Private output: $target . Retained container/volume: $name / $volume"
 Write-Host 'A successful dump is not an independently verified restore. Use Test-ManagedPostgresBackup.ps1; do not upload output to GitHub/Codex.'
