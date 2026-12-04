@@ -180,17 +180,19 @@ def change_policies(dsn,rollback=False,proof=None,trace=None):
                 names=TABLES+('sessions','attempts')
                 con.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE').format(
                     sql.SQL(',').join(sql.Identifier('ksu',name) for name in names)))
+        if before_state['state']==desired:
+            # Known catalog, no DDL or business-row write: do not re-read the DB
+            # after an already committed operation / lost COMMIT acknowledgement.
+            trace.report.update(status='already_applied',already_applied=True,policy_version=0 if rollback else 1,
+                business_data_unchanged=True,business_tables_verified=0,policy_changed=False,deployment_performed=False)
+            with trace.step('transaction.rollback'):con.rollback()
+            trace.report['rollback_confirmed']=True
+            trace.save();return trace.report
         before=_fingerprints(con,trace,'fingerprints.before')
         trace.report['tables']=before
         with trace.step('backup.current'):
             if proof is not None and proof['tables']!=before:
                 raise PolicyFailure('PG_SITE_POLICY_BACKUP_NOT_CURRENT','backup.current',reason='VERIFIED_BACKUP_NOT_CURRENT')
-        if before_state['state']==desired:
-            trace.report.update(status='already_applied',already_applied=True,policy_version=0 if rollback else 1,
-                business_data_unchanged=True,business_tables_verified=len(before),deployment_performed=False)
-            with trace.step('transaction.rollback'):con.rollback()
-            trace.report['rollback_confirmed']=True
-            trace.save();return trace.report
         with trace.step('ddl.policy'):
             path='006_site_passports_rollback.sql' if rollback else '006_site_passports.sql'
             con.execute((ROOT/'server/postgres'/path).read_text())

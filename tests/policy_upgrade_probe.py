@@ -136,7 +136,7 @@ def run(image,out):
             assert 'tables' not in ready_report and ready_report['rollback_confirmed']
             assert not any(step['stage'].startswith('readiness.fingerprints') for step in ready_report['completed'])
             new=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/noop.json')
-            assert new['status']=='already_applied'
+            assert new['status']=='already_applied' and new['business_tables_verified']==0 and new['policy_changed'] is False
             ok('admin','rollback-sites','--source','/output/restore.json','--output','/output/down.json')
             for lock_kind in ('advisory','table'):
                 with psycopg.connect(env['source']['admin']) as holder:
@@ -176,7 +176,7 @@ def run(image,out):
             assert ok('admin','site-policy-state','--role','admin')['policy_state']=='installed'
             again=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/retry.json')
             assert again['already_applied'] and facts()==original
-            assert not any(step['stage']=='ddl.policy' for step in json.loads((output/'retry.json').read_text())['completed'])
+            assert not any(step['stage']=='ddl.policy' or step['stage'].startswith('fingerprints.') for step in json.loads((output/'retry.json').read_text())['completed'])
             result['cases']['real_lost_commit_reply_detected_and_retry_does_not_repeat_ddl']={'passed':True}
             with psycopg.connect(make_conninfo(env['source']['root'],dbname=env['source']['database'])) as raw:
                 raw.execute('alter role ksu_admin connection limit 0')

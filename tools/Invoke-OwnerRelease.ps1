@@ -479,7 +479,9 @@ function Set-ReleaseSitePolicy($Root,$s,[switch]$Rollback) {
         Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$operation,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$s.proofPath,'-OutputDirectory',$directory,'-Image',$s.imageId)
     }
     $report=Read-ReleasePolicyReport $directory
-    if ($report.policy_state -ne $wanted -or $report.status -notin @('verified','already_applied') -or -not $report.business_data_unchanged -or $report.business_tables_verified -ne 16) { Fail-Release 'POLICY_CHANGE_UNCONFIRMED' }
+    $integrity=$report.status -eq 'verified' -and $report.business_tables_verified -eq 16
+    $noChange=$report.status -eq 'already_applied' -and $report.policy_changed -eq $false -and $report.business_tables_verified -eq 0
+    if ($report.policy_state -ne $wanted -or -not $report.business_data_unchanged -or -not ($integrity -or $noChange)) { Fail-Release 'POLICY_CHANGE_UNCONFIRMED' }
     $s.policyReport=Join-Path $directory 'site-policy.json';Save-ReleaseState $Root $s
 }
 

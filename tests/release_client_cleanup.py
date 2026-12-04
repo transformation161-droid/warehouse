@@ -37,7 +37,10 @@ def check(image,env,admin_env,proof,output):
                     if report.exists():
                         value=json.loads(report.read_text())
                         stage=value['stage']
-                        if stage=='fingerprints.before.audit':break
+                        if stage=='fingerprints.before.audit':
+                            with psycopg.connect(root_dsn,autocommit=True) as observer:
+                                cursor_open=observer.execute("select exists(select 1 from pg_stat_activity where application_name='ksu-site-policy-v2' and query like %s)",('%verify_audit%',)).fetchone()[0]
+                            if cursor_open:break
                         assert value['status']!='refused','Synthetic fault client refused before pause: '+str(value.get('diagnostic'))
                     time.sleep(.02)
                 assert stage=='fingerprints.before.audit','Did not reach actual audit cursor'
@@ -61,7 +64,7 @@ def check(image,env,admin_env,proof,output):
                     refused=json.loads(report.read_text())
                     assert refused['status']=='refused' and refused['requires_state_check']
                     assert not any(step['stage'].startswith('ddl.') for step in refused['completed'])
-                reports[mode]={'passed':True,'interrupted_stage':stage,'backend_gone':True,'all_backend_locks_released':True,
+                reports[mode]={'passed':True,'interrupted_stage':stage,'named_audit_cursor_observed':True,'backend_gone':True,'all_backend_locks_released':True,
                                'seconds_until_cleanup':round(elapsed,3),'manual_termination_used':False}
             finally:
                 docker('unpause',name,check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
