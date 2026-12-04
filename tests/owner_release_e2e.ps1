@@ -35,7 +35,16 @@ function Invoke-ReleaseOwnerTool($Tool,[string[]]$Arguments) {
     }
     $operation=if($Tool -eq 'Test-ManagedPostgresBackup.ps1'){'restore'}else{$Arguments[1]}
     [IO.File]::AppendAllText((Join-Path $TestRoot 'operations.txt'),$operation+[Environment]::NewLine)
-    try { & (Join-Path $Kit ('owner-tools/'+$Tool)) @Arguments | Out-Null }
+    # PS scripts need named hashtable splatting; production passes these exact
+    # pairs to a separate powershell.exe -File process.
+    if ($Arguments.Count % 2 -ne 0) { throw 'Synthetic named-argument adapter requires pairs' }
+    $bindings=@{}
+    for ($i=0;$i -lt $Arguments.Count;$i+=2) {
+        $key=$Arguments[$i].TrimStart('-')
+        if ($key -notin @('Operation','Role','EnvFile','Source','OutputDirectory','Image','Backup') -or $bindings.ContainsKey($key)) { throw 'Unknown synthetic tool binding' }
+        $bindings[$key]=$Arguments[$i+1]
+    }
+    try { & (Join-Path $Kit ('owner-tools/'+$Tool)) @bindings | Out-Null }
     catch {
         Write-Host ('SYNTHETIC_TOOL_REFUSED: '+$Tool+'; type='+$_.Exception.GetBaseException().GetType().Name+'; line='+$_.InvocationInfo.ScriptLineNumber)
         $reason='NATIVE_FAILED'
