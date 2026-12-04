@@ -5,8 +5,9 @@ $ErrorActionPreference='Stop'
 function Assert($Value,$Message){if(-not $Value){throw $Message}}
 function Utf8($Path,$Value){[IO.File]::WriteAllText($Path,$Value,(New-Object Text.UTF8Encoding($false)))}
 function ReadAcl($Path){
-    if($PSVersionTable.PSEdition -eq 'Desktop'){return [IO.Directory]::GetAccessControl($Path,7)}
-    [IO.FileSystemAclExtensions]::GetAccessControl((New-Object IO.DirectoryInfo($Path)),7)
+    $sections=[Security.AccessControl.AccessControlSections]::Access -bor [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Group
+    if($PSVersionTable.PSEdition -eq 'Desktop'){return [IO.Directory]::GetAccessControl($Path,$sections)}
+    [IO.FileSystemAclExtensions]::GetAccessControl((New-Object IO.DirectoryInfo($Path)),$sections)
 }
 function Private($Path,$Sid){
     $acl=ReadAcl $Path;$rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
