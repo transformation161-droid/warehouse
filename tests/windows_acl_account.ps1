@@ -80,6 +80,7 @@ try {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($admin,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow')))
     [IO.Directory]::SetAccessControl($denied,$acl)
+    Utf8 (Join-Path $denied 'release-state.json') (@{format='ksu-owner-release-v1';sha=('a'*40)} | ConvertTo-Json)
     Utf8 (Join-Path $root 'expected.json') ($expected | ConvertTo-Json -Depth 6)
     $reports=@()
     foreach($shell in @('powershell','pwsh')){

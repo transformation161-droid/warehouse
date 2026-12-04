@@ -78,6 +78,33 @@ $loaded=Read-ReleaseState $resume
 Assert ($loaded.commit -ceq ('d'*40) -and $loaded.stage -eq 'previous-source') 'Resume lost the completed checkpoint'
 Assert ((Get-FileHash (Join-Path $resume 'release-state.json')).Hash -ceq $beforeHash) 'Resume rewrote state'
 Passed 'resume_from_empty_preflight_directory_and_existing_checkpoint_without_reset'
+# Real driver processes under this same ordinary user: a denied DACL must keep
+# the dedicated public diagnostic, while the repaired preflight reaches the next
+# input-validation gate without performing any external operation.
+$wrapper=Join-Path $Root ('driver-wrapper-'+$ShellName+'.ps1')
+Utf8 $wrapper @'
+param([string]$Tool,[string]$Directory)
+function global:git { throw 'UNEXPECTED_EXTERNAL_GIT' }
+function global:docker { throw 'UNEXPECTED_EXTERNAL_DOCKER' }
+& $Tool -Action Prepare -WorkDirectory $Directory
+exit $LASTEXITCODE
+'@
+foreach($kind in @('denied','repaired')){
+    $dir=if($kind -eq 'denied'){Join-Path $Root 'no-write-dac'}else{Join-Path $Root ('driver-resume-'+$ShellName)}
+    if($kind -eq 'repaired'){New-Item -ItemType Directory -Path $dir | Out-Null}
+    $stdout=Join-Path $Root ('driver-'+$kind+'-'+$ShellName+'.out')
+    $stderr=Join-Path $Root ('driver-'+$kind+'-'+$ShellName+'.err')
+    $args=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$wrapper+'"'),'-Tool',('"'+(Join-Path $Source 'tools/Invoke-OwnerRelease.ps1')+'"'),'-Directory',('"'+$dir+'"'))
+    $p=Start-Process powershell.exe -ArgumentList $args -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+    Assert ($p.ExitCode -eq 1) 'Expected controlled validation stop'
+    $errorText=Get-Content -Raw -LiteralPath $stderr
+    $expectedCode=if($kind -eq 'denied'){'KSU_RELEASE_ACL_FAILED'}else{'KSU_RELEASE_FULL_SHA_REQUIRED'}
+    Assert ($errorText.Contains($expectedCode) -and -not $errorText.Contains('KSU_RELEASE_OPERATION_FAILED')) 'Public driver lost its precise preflight code'
+    Assert (-not $errorText.Contains('UNEXPECTED_EXTERNAL')) 'Driver crossed an external-operation boundary'
+    if($kind -eq 'repaired'){Private $dir $identity.User.Value}
+}
+Passed 'actual_driver_acl_diagnostic_and_repaired_preflight_progress_without_external_operations'
+
 $refused=$false
 try{Invoke-ReleaseNative powershell.exe @('-NoProfile','-Command','Write-Error "KSU_RELEASE_ACL_FAILED SECRET_SENTINEL"; exit 1') | Out-Null}catch{
     Assert ($_.Exception.Message -match 'KSU_RELEASE_ACL_FAILED' -and $_.Exception.Message -notmatch 'SECRET_SENTINEL') 'Nested ACL error was hidden or disclosed stderr'
@@ -87,12 +114,12 @@ Assert $refused 'Native child ACL failure accepted'
 Passed 'nested_owner_tool_acl_code_propagated_without_stderr_or_secret'
 # Real public entrypoints through creation+ACL, with discovery stubbed and a hard
 # stop BEFORE any Docker volume/container can be created. This is not a PG test.
-$script:boundary=0
+$global:KsuAclBoundaryCalls=0
 function global:docker {
     $global:LASTEXITCODE=0
     if($args[0] -eq 'info'){return 'linux'}
     if($args[0] -eq 'image' -and $args[1] -eq 'inspect'){return ('sha256:'+('0'*64))}
-    $script:boundary++;throw 'SYNTHETIC_DOCKER_BOUNDARY_AFTER_ACL'
+    $global:KsuAclBoundaryCalls++;throw 'SYNTHETIC_DOCKER_BOUNDARY_AFTER_ACL'
 }
 $envFile=Join-Path $Root 'synthetic.env';Utf8 $envFile 'SYNTHETIC_ONLY=1'
 foreach($name in @('managed','restore')){
@@ -115,7 +142,7 @@ foreach($name in @('managed','restore')){
     Assert $again 'Existing output overwrite guard changed'
     Passed ('actual_'+$name+'_entrypoint_acl_before_secrets_and_existing_output_refused')
 }
-Assert ($script:boundary -eq 2) 'A forbidden Docker resource call ran'
+Assert ($global:KsuAclBoundaryCalls -eq 2) 'A forbidden Docker resource call ran'
 $report=@{standard_user=$true;administrator=$false;security_privileges_present=$false;ps_version=$PSVersionTable.PSVersion.ToString();edition=$PSVersionTable.PSEdition;
     checks=@($checks);production_accessed=$false;docker_desktop_tested=$false;docker_boundary_fixture=$true}
 Utf8 (Join-Path $Root ('report-'+$ShellName+'.json')) ($report | ConvertTo-Json -Depth 6)
