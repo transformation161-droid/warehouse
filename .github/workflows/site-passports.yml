@@ -124,8 +124,33 @@ jobs:
           name: Release2-FindingDrafts-Regression
           path: ${{ runner.temp }}/finding-drafts-regression
           retention-days: 30
+  policy-upgrade-175:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Exact candidate image for administrative operation
+        run: |
+          python -m deploy.release_candidate.bundle --profile postgresql --ref "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/policy-source"
+          docker build -t instrakt-policy:test -f "$RUNNER_TEMP/policy-source/Dockerfile.managed-postgres" "$RUNNER_TEMP/policy-source"
+      - name: PostgreSQL 17.5 and Amvera ingress operation comparison
+        run: python -m tests.policy_upgrade_probe --image instrakt-policy:test --output "$RUNNER_TEMP/policy-probe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PG175-Policy-Operation
+          path: ${{ runner.temp }}/policy-probe
+          retention-days: 30
   owner-package:
-    needs: [targeted,native-windows,windows-standard-user-acl,postgres-ui-restore]
+    needs: [targeted,native-windows,windows-standard-user-acl,postgres-ui-restore,policy-upgrade-175]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

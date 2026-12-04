@@ -17,8 +17,9 @@ from server.managed_pg import bootstrap
 
 
 @contextmanager
-def environment(one_cluster=False,amvera=False):
+def environment(one_cluster=False,amvera=False,image=None):
     if amvera and one_cluster:raise ValueError('Amvera acceptance requires independent restore cluster')
+    selected_image=image or IMAGE
     label='ksu-managed-'+uuid4().hex[:10];names=[]
     with tempfile.TemporaryDirectory(prefix='ksu-managed-synthetic-') as folder:
         root=Path(folder);pki=root/'tls';pki.mkdir()
@@ -41,7 +42,7 @@ def environment(one_cluster=False,amvera=False):
                     aliases=['--network-alias','cnpg-instrakt-ksu-rw','--network-alias','synthetic-plain.invalid'] if amvera and kind=='source' else []
                     docker('run','-d','--name',name,'--network',label,'--network-alias',alias,*aliases,'--cpus','0.5','--memory','1g','--memory-swap','1g',
                         '--tmpfs','/var/lib/postgresql/data:rw,nosuid,nodev,size=512m','--env-file',str(env_file),'-v',str(pki)+':/test-tls:ro',
-                        '-p',f'127.0.0.1:{port}:5432',IMAGE,'bash','-c',startup,stdout=subprocess.DEVNULL)
+                        '-p',f'127.0.0.1:{port}:5432',selected_image,'bash','-c',startup,stdout=subprocess.DEVNULL)
                 common=dict(host='127.0.0.1',port=port,sslmode='disable' if amvera and kind=='source' else 'verify-full',sslrootcert=str(cert))
                 super_dsn=make_conninfo(**common,dbname='postgres',user='postgres',password=super_password)
                 for _ in range(150):
