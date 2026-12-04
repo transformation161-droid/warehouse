@@ -485,6 +485,14 @@ function Rollback-Release($Root,$s) {
     Invoke-ReleaseGit $delivery @('fetch','origin') | Out-Null
     $remote=(Invoke-ReleaseGit $delivery @('rev-parse','origin/master')).Text.Trim()
     if ($s.rollback -and $remote -eq $s.rollback) { Write-Host 'Rollback code already sent.';return }
+    if ($remote -ceq $s.before -and -not $s.published) {
+        # An upgrade can commit while subsequent publication is refused. Revert
+        # only policies after the same backup/current-state gates; do not send code.
+        Ensure-ReleaseCurrentBackup $Root $s
+        Set-ReleaseSitePolicy $Root $s -Rollback
+        Write-Host 'Unpublished release cancelled: previous policies verified; no code sent and no business rows restored.'
+        return
+    }
     if ($remote -cne $s.commit) { Fail-Release 'REMOTE_ADVANCED' }
     Export-ReleaseTree $delivery $s.before (Join-Path $Root 'rollback-source') $s.oldBuild
     Set-ReleasePolicyFields $s
@@ -522,6 +530,12 @@ function Invoke-OwnerReleaseMain {
 $preferences=Join-Path $env:LOCALAPPDATA 'INSTRAKT/owner-release-preferences.json'
 $lock=$null
 try {
+    if ($Action -eq 'Prepare' -and -not $ExpectedSha) {
+        $infoPath=Join-Path $PSScriptRoot '../release-info.json'
+        if (-not (Test-Path -LiteralPath $infoPath)) { Fail-Release 'FULL_SHA_REQUIRED' }
+        $info=Get-Content -Raw -Encoding UTF8 -LiteralPath $infoPath | ConvertFrom-Json
+        $ExpectedSha=$info.source_sha;$ExpectedProductionSha=$info.production_base
+    }
     foreach ($program in @('git','docker')) { if (-not (Get-Command $program -ErrorAction SilentlyContinue)) { Fail-Release 'PREREQUISITE_MISSING' } }
     if (-not $WorkDirectory) {
         if ($Action -eq 'Prepare' -and $ExpectedSha -cmatch '^[a-f0-9]{40}$') { $WorkDirectory=Join-Path $env:LOCALAPPDATA ('INSTRAKT/Release-'+$ExpectedSha.Substring(0,12)) }

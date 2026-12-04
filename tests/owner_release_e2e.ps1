@@ -46,7 +46,7 @@ function Invoke-ReleaseOwnerTool($Tool,[string[]]$Arguments) {
         Fail-Release $reason
     }
 }
-$Action=$TestAction;$SourceDirectory=Join-Path $Kit 'app-source';$ExpectedSha=$TestSha
+$Action=$TestAction;$SourceDirectory=Join-Path $Kit 'app-source';$ExpectedSha=''
 $ExpectedProductionSha='1f484d0a89d93d71f02134008dada42f7197207f'
 $Repository=$TestRepository;$Origin=$TestOrigin;$BackupEnv=Join-Path $TestRoot 'backup.env';$AdminEnv=Join-Path $TestRoot 'admin.env'
 $WorkDirectory=Join-Path $TestRoot 'release';$WritesPaused=$Paused;$ConfirmDeployment=$Confirm

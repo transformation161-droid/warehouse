@@ -1,5 +1,6 @@
 """Safe admin-operation diagnostics: never emit exception text, SQL, DSN or row data."""
 from contextlib import contextmanager
+from pathlib import Path
 import re
 import time
 from .pg_backup import BackupError
@@ -32,7 +33,7 @@ class PolicyFailure(BackupError):
 
 class Trace:
     def __init__(self,output=None):
-        self.output=output
+        self.output=Path(output) if output is not None else None
         self.report={'format':'ksu-site-operation-v2','status':'running','stage':'start','completed':[],
                      'transaction_committed':False,'production_deployment_performed':False}
     def save(self):

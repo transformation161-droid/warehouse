@@ -38,7 +38,7 @@ def run(image,out):
         tools=kit/'owner-tools';tools.mkdir()
         for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
             shutil.copyfile(Path('tools')/name,tools/name)
-        (kit/'release-info.json').write_text(json.dumps({'source_sha':sha}))
+        (kit/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':PRODUCTION}))
         docker('tag',image,'ksu-owner-release:'+sha[:12])
         repo=root/'repository';shutil.copytree(old,repo)
         remote=root/'delivery.git'
@@ -154,6 +154,10 @@ def run(image,out):
             saved=state();assert saved['backupHash']==backup_hash and saved['proofHash']==proof_hash
             assert operations().count('backup')==operations().count('restore')==1
             assert operations().count('upgrade-sites')==2  # one refused, one committed, third skips DDL.
+            action('Rollback',paused=True,confirm=True)
+            assert git(remote,'rev-parse','master')==before and facts()==baseline
+            action('Upgrade',paused=True)
+            assert operations().count('backup')==operations().count('restore')==1
             action('Publish',paused=True,confirm=True)
             assert git(remote,'rev-parse','master')==state()['commit']
             start_app(sha);assert health()['build']==sha
@@ -169,7 +173,7 @@ def run(image,out):
             result={'synthetic_only':True,'production_contacted':False,'server_version':170005,'source_sha':sha,
                 'actual_owner_main':True,'actual_owner_scripts':True,'prepare_readonly_admin_and_backup_readiness':True,
                 'actual_backup_and_independent_restore_all_16':True,'blocked_advisory_and_safe_resume':True,
-                'publish_refused_before_policies':True,'verified_snapshot_and_proof_reused':True,'idempotent_upgrade':True,
+                'publish_refused_before_policies':True,'unpublished_policy_only_rollback':True,'verified_snapshot_and_proof_reused':True,'idempotent_upgrade':True,
                 'actual_git_publish_and_revert_local_bare_only':True,'real_https_old_new_old_application':True,
                 'new_data_survives_code_and_policy_rollback':True,'secrets_in_logs':False,
                 'native_windows_docker_e2e_tested':False,
