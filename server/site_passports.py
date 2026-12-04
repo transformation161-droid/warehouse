@@ -63,7 +63,7 @@ def _open(dsn,trace,role,readonly):
         if role not in ('admin','backup') or info['user']!='ksu_'+role:
             raise PolicyFailure('PG_SITE_ROLE_REQUIRED','connect.'+role,reason='DEDICATED_ROLE_REQUIRED')
         # All policy probes and actual operations use this same transport/options.
-        con=connect(dsn,connect_timeout=15,application_name='ksu-site-policy-v2',prepare_threshold=None)
+        con=connect(dsn,connect_timeout=10,application_name='ksu-site-policy-v2')
     try:
         with trace.step('session'):
             con.execute('set transaction isolation level repeatable read read only' if readonly else 'set transaction isolation level read committed')
@@ -81,7 +81,10 @@ def _open(dsn,trace,role,readonly):
                 raise PolicyFailure('PG_SITE_TIMEOUT_BUDGET','session',reason='INHERITED_MAINTENANCE_BUDGET_TOO_SMALL')
             for name,value in effective.items():con.execute('select set_config(%s,%s,true)',(name,str(value)))
         return con
-    except BaseException:con.close();raise
+    except BaseException:
+        try:con.rollback()
+        except Exception:pass
+        con.close();raise
 
 
 def _capabilities(con,trace,role):
@@ -132,19 +135,32 @@ def _fingerprints(con,trace,stage):
     return values
 
 
-def readiness(dsn,role='admin',output=None,full=True,trace=None):
+def readiness(dsn,role='admin',output=None,trace=None):
+    """Bounded availability checks only; never scan/hash business-table contents."""
     trace=trace or Trace(output)
     con=_open(dsn,trace,role,True)
     try:
         _capabilities(con,trace,role);_state(con,trace,'state.before')
-        if full:trace.report['tables']=_fingerprints(con,trace,'readiness.fingerprints')
+        for table in TABLES:
+            with trace.step('readiness.tables.'+table):
+                # No SELECT *, named cursor, count or TOAST value transfer here.
+                con.execute(sql.SQL('select 1 from ksu.{} limit 1').format(sql.Identifier(table))).fetchone()
         with trace.step('readiness.locks'):
-            trace.report['advisory_lock_holders']=con.execute("select count(*) from pg_locks where locktype='advisory' and classid=0 and objid=170009 and granted").fetchone()[0]
-        trace.report.update(status='ready',readiness_verified=True,business_tables_verified=len(TABLES) if full else 0)
+            trace.report['advisory_lock_holders']=con.execute("select count(*) from pg_locks where locktype='advisory' and database=(select oid from pg_database where datname=current_database()) and classid=0 and objid=170009 and granted").fetchone()[0]
+        # An acknowledged ROLLBACK ends the read-only transaction before closing
+        # the ingress socket. Do not rely solely on frontend EOF propagation.
+        with trace.step('readiness.rollback'):con.rollback()
+        trace.report.update(status='ready',readiness_verified=True,business_tables_verified=0,
+            tables_accessible=len(TABLES),fingerprints_computed=False,rollback_confirmed=True)
         trace.save()
         return trace.report
-    finally:con.close()  # Read-only transaction, no commit/DDL.
-
+    except BaseException:
+        try:con.rollback();trace.report['rollback_confirmed']=True
+        except Exception:trace.report['rollback_confirmed']=False
+        try:trace.save()
+        except Exception:pass
+        raise
+    finally:con.close()
 
 def change_policies(dsn,rollback=False,proof=None,trace=None):
     trace=trace or Trace()
@@ -171,6 +187,8 @@ def change_policies(dsn,rollback=False,proof=None,trace=None):
         if before_state['state']==desired:
             trace.report.update(status='already_applied',already_applied=True,policy_version=0 if rollback else 1,
                 business_data_unchanged=True,business_tables_verified=len(before),deployment_performed=False)
+            with trace.step('transaction.rollback'):con.rollback()
+            trace.report['rollback_confirmed']=True
             trace.save();return trace.report
         with trace.step('ddl.policy'):
             path='006_site_passports_rollback.sql' if rollback else '006_site_passports.sql'
@@ -203,7 +221,7 @@ def change_policies(dsn,rollback=False,proof=None,trace=None):
     # A new, independent connection confirms committed state. If it fails, a
     # subsequent command inspects actual state before deciding whether DDL is needed.
     with trace.step('state.confirm'):
-        confirmed=readiness(dsn,'admin',full=False)
+        confirmed=readiness(dsn,'admin')
         if confirmed['policy_state']!=desired:raise PolicyFailure('PG_SITE_COMMIT_UNCONFIRMED','state.confirm',reason='COMMITTED_STATE_NOT_CONFIRMED')
     trace.report.update(status='verified',policy_state=desired,policy_state_scope='confirmed_new_connection',commit_confirmed=True);trace.save()
     return trace.report

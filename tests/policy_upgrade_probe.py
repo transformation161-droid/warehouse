@@ -131,6 +131,10 @@ def run(image,out):
             result['cases']['backup_role_default_readonly_supported']={'passed':True}
             current=ok('admin','check-sites','--role','admin','--output','/output/check.json')
             assert current['readiness_verified'] and current['policy_state']=='installed'
+            assert current['fingerprints_computed'] is False and current['tables_accessible']==16
+            ready_report=json.loads((output/'check.json').read_text())
+            assert 'tables' not in ready_report and ready_report['rollback_confirmed']
+            assert not any(step['stage'].startswith('readiness.fingerprints') for step in ready_report['completed'])
             new=ok('admin','upgrade-sites','--source','/output/restore.json','--output','/output/noop.json')
             assert new['status']=='already_applied'
             ok('admin','rollback-sites','--source','/output/restore.json','--output','/output/down.json')

@@ -170,7 +170,7 @@ def main():
             result={k:v for k,v in result.items() if k not in ('tables','policy_catalog','completed')}
         elif args.operation in ('check-sites','site-policy-state'):
             from .site_passports import readiness
-            result=readiness(dsn,args.role,full=args.operation=='check-sites',trace=trace)
+            result=readiness(dsn,args.role,trace=trace)
             result={k:v for k,v in result.items() if k not in ('tables','policy_catalog','completed')}
         elif args.operation=='migrate':
             if os.getenv('KSU_DEPLOYMENT_PROFILE')=='production':raise ValueError('Clean production pilot forbids SQLite migration')

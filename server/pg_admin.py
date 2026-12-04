@@ -34,20 +34,33 @@ def canonical(row):
 
 
 def fingerprints(connection,postgres=False,tables=None):
+    # Shared by dump, independent restore, current-backup verification and policy
+    # transactions. Keep canonical bytes/order/fetch sizes identical everywhere.
     result={}
     for table in tables or TABLES:
         order=KEYS[table]
         if postgres and table!='audit':order=','.join(column+' COLLATE "C"' for column in order.split(','))
         query='select * from '+('ksu.' if postgres else '')+table+' order by '+order
-        if postgres:
-            cursor=connection.cursor(name='verify_'+table);cursor.itersize=1 if table in ('media','imports') else 64;cursor.execute(query)
-        else:cursor=connection.execute(query)
-        digest=hashlib.sha256();count=0
-        for row in cursor:
-            digest.update(canonical(row));digest.update(b'\n');count+=1
-        cursor.close();result[table]={'count':count,'sha256':digest.hexdigest()}
+        cursor=None
+        try:
+            if postgres:
+                cursor=connection.cursor(name='verify_'+table)
+                cursor.itersize=1 if table in ('media','imports') else 64
+                cursor.execute(query)
+            else:cursor=connection.execute(query)
+            digest=hashlib.sha256();count=0
+            for row in cursor:
+                digest.update(canonical(row));digest.update(b'\n');count+=1
+        except BaseException:
+            # Preserve the original SQLSTATE even if a failed socket prevents
+            # closing its portal. The caller rolls back/closes the connection.
+            if cursor is not None:
+                try:cursor.close()
+                except Exception:pass
+            raise
+        else:cursor.close()
+        result[table]={'count':count,'sha256':digest.hexdigest()}
     return result
-
 
 def grant_runtime(connection,role):
     ident=sql.Identifier(role)

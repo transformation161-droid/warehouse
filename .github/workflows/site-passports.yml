@@ -32,7 +32,7 @@ jobs:
           python - <<'PY'
           import subprocess
           paths=subprocess.check_output(['git','diff','--name-only','e733af976cabddea52a2b4f548fbc92a49f93aae','HEAD','--','server','release_online','offline','deploy/managed_postgres'],text=True).splitlines()
-          allowed={'server/pg_operations.py','server/site_policy_contract.py','server/site_passports.py','server/managed_pg.py'}
+          allowed={'server/pg_operations.py','server/site_policy_contract.py','server/site_passports.py','server/managed_pg.py','server/pg_admin.py'}
           assert set(paths)<=allowed, 'Unrelated business/UI source changed: '+str(set(paths)-allowed)
           PY
       - name: Preserve accepted finding drafts, linking and release tooling source
