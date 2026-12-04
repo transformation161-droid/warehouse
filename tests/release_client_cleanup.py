@@ -45,6 +45,9 @@ def check(image,env,admin_env,proof,output):
                     time.sleep(.02)
                 assert stage=='fingerprints.before.audit','Did not reach actual audit cursor'
                 pids=clients();assert len(pids)==1
+                before_log=docker('logs',env['network']+'-source',capture_output=True,text=True)
+                previous_timeout_events=(before_log.stdout+before_log.stderr).count('idle-in-transaction timeout')
+                previous_timeout_events+=(before_log.stdout+before_log.stderr).count('due to transaction timeout')
                 started=time.monotonic()
                 docker(mode,name,stdout=subprocess.DEVNULL)
                 # Frozen client cannot run Python finally or send ROLLBACK.
@@ -58,6 +61,10 @@ def check(image,env,admin_env,proof,output):
                     assert not con.execute('select exists(select 1 from pg_locks where pid=any(%s))',(pids,)).fetchone()[0]
                     assert con.execute("select to_regprocedure('ksu.site_passport_version()')").fetchone()[0] is None
                 if mode=='pause':
+                    after_log=docker('logs',env['network']+'-source',capture_output=True,text=True)
+                    timeout_events=(after_log.stdout+after_log.stderr).count('idle-in-transaction timeout')
+                    timeout_events+=(after_log.stdout+after_log.stderr).count('due to transaction timeout')
+                    assert timeout_events>previous_timeout_events, 'Server guard, not proxy EOF, must terminate a frozen transaction'
                     docker('unpause',name,stdout=subprocess.DEVNULL)
                     ended=subprocess.run(['docker','wait',name],capture_output=True,text=True,timeout=20)
                     assert ended.returncode==0 and ended.stdout.strip()!='0'
