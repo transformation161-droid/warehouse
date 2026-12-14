@@ -1,0 +1,26 @@
+name: Owner second laptop package
+on:
+  push:
+    branches: [fix/owner-second-laptop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package exact accepted source and unchanged accepted owner tools
+        run: python -m tools.package_owner_recovery --output "${{ runner.temp }}/KSU-Owner-Recovery"
+      - name: Upload downloadable kit (no credentials or corporate data)
+        uses: actions/upload-artifact@v4
+        with:
+          name: KSU-Owner-Recovery
+          path: ${{ runner.temp }}/KSU-Owner-Recovery
+          retention-days: 30
