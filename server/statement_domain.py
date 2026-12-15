@@ -89,7 +89,9 @@ def graphs(rows, year, site_scope=False):
             values = points['residual']
             points['delta'] = [format(Decimal(values[b])-Decimal(values[a]), 'f') if values[a] is not None and values[b] is not None else None
                                for a, b in ((0,1), (1,2), (2,3), (0,3))]
-            series.append({'label': label, **points})
+            partial={key:[bool(quarters[q] and not quarters[q][key]['complete']) for q in range(1,5)] for key in ('residual','quantity','cost')}
+            partial['delta']=[points['delta'][i] is not None and (partial['residual'][a] or partial['residual'][b]) for i,(a,b) in enumerate(((0,1),(1,2),(2,3),(0,3)))]
+            series.append({'label': label, **points, 'partial':partial})
         groups[group] = {'series': series, 'metrics': list(GRAPH_METRICS)}
     return {'year': year, 'quarters': [f'{year}-Q{q}' for q in range(1,5)],
             'deltaLabels': ['II − I', 'III − II', 'IV − III', 'IV − I'],

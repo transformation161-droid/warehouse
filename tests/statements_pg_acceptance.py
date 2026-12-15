@@ -250,7 +250,9 @@ def run(output):
                     page.set_viewport_size({'width':390,'height':844})
                     expect(page.locator('.ws-position-cards')).to_be_visible()
                     expect(page.locator('.ws-position-wrap')).not_to_be_visible()
-                    page.screenshot(path=str(out/'06-mobile.png'),full_page=False)
+                    page.wait_for_function("document.querySelector('.sidebar').getBoundingClientRect().right<=1")
+                    page.evaluate("document.querySelector('.ws-position-cards article').scrollIntoView({block:'start'});scrollBy(0,-85)")
+                    page.screenshot(path=str(out/'06-mobile.png'),full_page=False,animations='disabled')
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
                     assert not errors,errors
                     ctx.close();browser.close()
@@ -259,7 +261,7 @@ def run(output):
             passed('actual_ui_overview_register_statement_add_group_switch_labels_site_and_mobile')
     (out/'report.json').write_text(json.dumps({'complete':True,'synthetic_only':True,'checks':checks,'browser_errors':errors,'production_accessed':False},indent=2))
     # Small real screenshots can be inspected through the connector without a local executor.
-    for name in ('01-overview.png','02-register.png','03-statement.png','05-graphs.png','06-mobile.png'):
+    for name in ('01-overview.png','02-register.png','03-statement.png','04-add-position.png','05-graphs.png','06-mobile.png'):
         print('SYNTHETIC_SCREENSHOT '+name+' '+base64.b64encode((out/name).read_bytes()).decode(),flush=True)
 
 if __name__=='__main__':

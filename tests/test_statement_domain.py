@@ -40,6 +40,15 @@ class Calculations(unittest.TestCase):
         self.assertEqual(g['residual'],['15','0',None,'3'])
         self.assertEqual(g['delta'],['-15',None,None,'-12'])
 
+    def test_partial_graph_amounts_and_differences_are_marked(self):
+        values=graphs([row(reportPeriod='2031-Q1',residual='4'),row(residual='8'),row(residual=None)],2031)
+        s=values['groups']['sites']['series'][0]
+        self.assertEqual(s['residual'][:2],['4','8'])
+        self.assertEqual(s['delta'][0],'4')
+        self.assertEqual(s['partial']['residual'][:2],[False,True])
+        self.assertTrue(s['partial']['delta'][0])
+        self.assertFalse(s['partial']['quantity'][1])
+
 class ReleaseRoutePolicy(unittest.TestCase):
     def test_explicit_statement_methods_preserve_feature_gate_and_deny_unknown_writes(self):
         import os

@@ -2,8 +2,7 @@
 'use strict';
 (function statementCharts(){
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const palette=['#2269ad','#14846c','#b36a13','#8354ad','#bf4c64','#547835','#357f99','#915935'];
- const color=s=>palette[[...s].reduce((n,c)=>(n*31+c.codePointAt(0))>>>0,0)%palette.length];
+ const color=s=>{let h=[...s].reduce((n,c)=>(n*31+c.codePointAt(0))>>>0,0);h=Math.imul(h^(h>>>16),0x45d9f3b);h=Math.imul(h^(h>>>16),0x45d9f3b);h=(h^(h>>>16))>>>0;return 'hsl('+(h%36000)/100+' 62% '+(35+(h>>>16)%10)+'%)'};
  const labels={residual:'Остаточная стоимость, ₽',quantity:'Количество списанных единиц, ед.',cost:'Первоначальная стоимость, ₽',delta:'Изменение остаточной стоимости, ₽'};
  const fmt=(v,k)=>v==null?'—':(k==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:k==='quantity'?6:4}).format(v);
  function chart(series,metric,xlabels,lines,show){
@@ -22,11 +21,11 @@
    for(let q=0;q<4;q++){
     const v=s[metric][q];if(v==null){points.push(null);continue}
     const x=lines?left+part*(q+.5):left+part*q+35+index*step+step/2;
-    const yy=y(v);points.push([x,yy]);
-    if(lines){if(show)annotations[q].push({x,y:yy,text:fmt(v,metric),color:c});svg+=`<circle cx="${x}" cy="${yy}" r="4" fill="${c}"><title>${esc(s.label+' · '+xlabels[q]+' · '+fmt(v,metric))}</title></circle>`;}
+    const yy=y(v),label=fmt(v,metric)+(s.partial?.[metric]?.[q]?' *':'');points.push([x,yy]);
+    if(lines){if(show)annotations[q].push({x,y:yy,text:label,color:c});svg+=`<circle cx="${x}" cy="${yy}" r="4" fill="${c}"><title>${esc(s.label+' · '+xlabels[q]+' · '+fmt(v,metric))}</title></circle>`;}
     else{
      svg+=`<rect x="${x-16}" y="${Math.min(yy,zero)}" width="32" height="${Math.max(1,Math.abs(zero-yy))}" fill="${c}" rx="2"><title>${esc(s.label+' · '+xlabels[q]+' · '+fmt(v,metric))}</title></rect>`;
-     if(show)svg+=`<text x="${x}" y="${Number(v)<0?yy+15:yy-8}" text-anchor="middle" font-size="11">${esc(fmt(v,metric))}</text>`;
+     if(show)svg+=`<text x="${x}" y="${Number(v)<0?yy+15:yy-8}" text-anchor="middle" font-size="11">${esc(label)}</text>`;
     }
    }
    if(lines)for(let q=1;q<4;q++)if(points[q-1]&&points[q])svg+=`<line x1="${points[q-1][0]}" y1="${points[q-1][1]}" x2="${points[q][0]}" y2="${points[q][1]}" stroke="${c}" stroke-width="2"/>`;
@@ -38,12 +37,12 @@
    for(const a of labels)svg+=`<line x1="${a.x+4}" y1="${a.y}" x2="${a.x+8}" y2="${a.ly}" stroke="${a.color}" opacity=".5"/><text x="${a.x+10}" y="${a.ly+4}" font-size="11" fill="${a.color}">${esc(a.text)}</text>`;
   }
   svg+='</svg>';
-  const numbers=show?`<div class="table-wrap ws-values"><table class="table"><caption>Значения по кварталам · ${esc(labels[metric])}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th><span style="color:${color(s.label)}">●</span> ${esc(s.label)}</th>${s[metric].map(v=>`<td>${esc(fmt(v,metric))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
+  const numbers=show?`<div class="table-wrap ws-values"><table class="table"><caption>Значения по кварталам · ${esc(labels[metric])}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th><span style="color:${color(s.label)}">●</span> ${esc(s.label)}</th>${s[metric].map((v,i)=>`<td>${esc(fmt(v,metric)+(v!=null&&s.partial?.[metric]?.[i]?' *':''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
   return `<section class="card ws-chart" data-ws-chart="${metric}"><h3 class="card-title">${esc(labels[metric])}</h3>${!values.length?'<p class="muted">Нет данных для расчёта. Нужны оба периода для сравнения.</p>':`<div class="ws-svg-scroll">${svg}</div>`}${numbers}</section>`;
  }
  function render(data,{group='sites',showValues=true}={}){
   const series=data.groups[group]?.series||[],quarters=data.quarters.map(p=>p.slice(-2)+' · '+p.slice(0,4));
-  return `<p class="small muted">Суммы по отчётным кварталам ${data.year} года. «—» — нет данных; 0 — подтверждённый ноль. Изменение: II − I, III − II, IV − III; итог года IV − I. Все категории доступны горизонтальной прокруткой.</p><div class="ws-legend">${series.map(s=>`<span><i style="background:${color(s.label)}"></i>${esc(s.label)}</span>`).join('')}</div><div class="ws-chart-grid">${['residual','quantity','cost','delta'].map(k=>chart(series,k,k==='delta'?data.deltaLabels:quarters,group==='reasons'&&k!=='delta',showValues)).join('')}</div>`;
+  return `<p class="small muted">Суммы по отчётным кварталам ${data.year} года. «—» — нет данных; 0 — подтверждённый ноль. «*» — известная сумма при неполном заполнении; разница также может быть неполной. Изменение: II − I, III − II, IV − III; итог года IV − I. Все категории доступны горизонтальной прокруткой.</p><div class="ws-legend">${series.map(s=>`<span><i style="background:${color(s.label)}"></i>${esc(s.label)}</span>`).join('')}</div><div class="ws-chart-grid">${['residual','quantity','cost','delta'].map(k=>chart(series,k,k==='delta'?data.deltaLabels:quarters,group==='reasons'&&k!=='delta',showValues)).join('')}</div>`;
  }
  window.WriteoffStatementCharts={render};
 })();
