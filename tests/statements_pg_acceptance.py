@@ -194,7 +194,7 @@ def run(output):
                     browser=p.chromium.launch(headless=True)
                     ctx=browser.new_context(viewport={'width':1500,'height':1050},accept_downloads=True,
                                             record_video_dir=str(out/'video'),record_video_size={'width':1280,'height':900})
-                    page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
+                    page=ctx.new_page();page.on('pageerror',lambda e:errors.append(e.stack or str(e)))
                     page.goto(origin)
                     page.locator('input[name=username]').fill('manager')
                     page.locator('input[name=password]').fill(accounts['manager']['password'])
@@ -205,6 +205,7 @@ def run(output):
                     page.screenshot(path=str(out/'01-overview.png'),full_page=False)
                     page.locator('[data-ws-overview]').click()
                     expect(page.locator('#ws-register')).to_be_visible(timeout=20000)
+                    expect(page.locator('[data-action=report-pdf]')).to_have_count(0)
                     expect(page.locator('[data-ws-tab=register]')).to_have_class('active')
                     page.screenshot(path=str(out/'02-register.png'),full_page=False)
                     page.locator('button[data-ws-open="'+key+'"]').click()

@@ -94,7 +94,7 @@
  }
  function panel(site=''){
   const w=workspace(site),{data:d,error}=dataset(w);
-  if(w.selected)return error?`<div class="notice warn">${esc(error)} ${btn('Назад к реестру','back')}</div>`:d?detailView(w,d):'<section class="card">Открываем ведомость…</section>';
+  if(w.selected)return d?detailView(w,d):heading('Ведомость списаний','',btn('Назад к реестру','back'))+`<section class="card${error?' notice warn':''}">${error?esc(error):'Открываем ведомость…'}</section>`;
   const top=heading(site?'Списания по инвентаризациям объекта':'Аналитика списаний','Одна ведомость — один объект, дата акта и обозначение документа',`${manager()?btn('Создать ведомость','create','',true)+btn('Загрузить отчёт XLSX','import'):''}${btn('Реестр XLSX','export-register','data-ws-ext="xlsx"')}${btn('CSV','export-register','data-ws-ext="csv"')}`);
   if(d&&w.restoreScroll){w.restoreScroll=false;requestAnimationFrame(()=>scrollTo(0,w.scroll))}
   return `${top}<div data-wo-panel>${filters(w,d)}<div class="tab-line"><button data-ws-tab="register" class="${w.tab==='register'?'active':''}">Реестр списаний по инвентаризациям</button><button data-ws-tab="graphs" class="${w.tab==='graphs'?'active':''}">Графики</button></div>${error?`<p class="notice warn">${esc(error)} ${btn('Повторить','reload')}</p>`:!d?'<section class="card section-gap">Загружаем реестр…</section>':w.tab==='register'?registry(w,d):graphView(w,d)}</div>`;
@@ -106,6 +106,8 @@
   if(!allowed())return baseReports();
   syncOwner();return `<div class="tab-line"><button data-ws-other="0" class="${!state.other?'active':''}">Аналитика списаний</button><button data-ws-other="1" class="${state.other?'active':''}">Остальные отчёты</button></div>`+(state.other?baseReports():panel());
  };
+ const ledgerBaseRender=render;
+ render=function(){ledgerBaseRender();if(allowed()&&ui.page==='reports'&&!state.other)document.querySelectorAll('[data-action="report-xlsx"],[data-action="report-pdf"]').forEach(el=>el.remove())};
  const baseSites=renderSites;
  renderSites=function(){
   const html=baseSites();if(!allowed()||!ui.siteId)return html;
