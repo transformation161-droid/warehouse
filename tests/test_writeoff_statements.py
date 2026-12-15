@@ -46,7 +46,7 @@ class Statements(unittest.TestCase):
     def edit(self,key,data,**extra):
         d=self.detail(key);body={'operationId':uuid4().hex,'expectedRevision':d['revision'],
           'header':{k:d[k] for k in ('siteId','date','document')},'rows':[{**data,'recordId':d['rows'][0]['id']}],**extra}
-        body['header']['reportPeriod']=d['rows'][0]['reportPeriod']
+        body['header'].setdefault('reportPeriod',d['rows'][0]['reportPeriod'])
         r=self.manager.post('/api/writeoff-statements/'+key,json=body)
         self.assertEqual(r.status_code,200,r.text);return body
     def wait(self,ident):
