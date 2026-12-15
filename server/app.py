@@ -676,6 +676,10 @@ def create_app(path=None, origin=None, secure=None):
     install_writeoff_analytics(app,db,auth)
     from .writeoff_release import install as install_writeoff_release
     install_writeoff_release(app,db,auth)
+    from .writeoff_statements import install as install_statements
+    install_statements(app,db,auth)
+    from .statement_import import install as install_statement_import
+    install_statement_import(app,db,jobs,auth)
     from .visit_link import install as install_visit_link
     install_visit_link(app,db,auth)
     def make_asset(filename):

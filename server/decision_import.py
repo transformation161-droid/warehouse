@@ -10,6 +10,7 @@ import re
 import shutil
 import sqlite3
 import psycopg
+from fastapi import HTTPException
 import subprocess
 import sys
 import threading
@@ -234,9 +235,17 @@ def preview(folder, db):
                     accepted=accepted,rejected=rejected,skipped=empty,normalizedBytes=size,errors=errors,rows=samples,
                     excelRoundingCells=rounded_cells,formulaCells=formula_count,unknownSites=sorted(unknown_sites),warning='Использованы сохранённые Excel значения; их актуальность не пересчитывается' if formula_count else '')
         write_meta(folder,meta)
+    from .writeoff_release import enabled
+    if enabled() and meta['status']=='ready':
+        from .statement_import import prepare
+        prepare(folder,db)
 
 
 def commit(folder, db):
+    from .writeoff_release import enabled
+    if enabled():
+        from .statement_import import commit as statement_commit
+        return statement_commit(folder,db)
     from .decision_versions import assert_plan,begin_version,initial_document,check_new_collisions
     meta=read_meta(folder);actor=actor_for(db,meta['actor'])
     if not meta.get('accepted') or meta.get('rejected'):raise Rejected('Нужен успешный предпросмотр без ошибок')
@@ -325,12 +334,17 @@ def worker_main(folder, action):
             from .decision_versions import prepare
             prepare(folder,db,meta['versionSettings'])
         elif action=='commit':commit(folder,db)
+        elif action=='statement-compare':
+            from .statement_import import prepare
+            meta=read_meta(folder);meta['status']='ready';write_meta(folder,meta)
+            prepare(folder,db)
         else:raise Rejected('Неизвестная операция импорта')
     except Exception as error:
         meta=read_meta(folder)
         if isinstance(error,CellError):
             meta['errors']=[{'row':error.row,'column':error.column,'reason':error.reason,'fix':error.fix}]
-        if isinstance(error,(Rejected,StorageFull)):message=str(error)
+        if isinstance(error,HTTPException):message=error.detail if isinstance(error.detail,str) else 'Проверьте поля и выполните актуальную сверку'
+        elif isinstance(error,(Rejected,StorageFull)):message=str(error)
         elif isinstance(error,sqlite3.OperationalError) and 'full' in str(error).lower():message='Достигнут лимит SQLite или диска; импорт полностью отменён'
         elif isinstance(error,(sqlite3.IntegrityError,psycopg.IntegrityError)):message='Часть исходных строк уже импортирована или данные не проходят правила базы; запись отменена'
         elif isinstance(error,(zipfile.BadZipFile,ParseError,DefusedXmlException,KeyError)):message='Повреждённая или небезопасная структура XLSX. Откройте и пересохраните книгу в Excel'
@@ -409,7 +423,7 @@ class Jobs:
     def start(self, ident, actor, action, settings=None):
         with self.guard:
             folder,meta=self.get(ident,actor)
-            allowed={'inspect':{'uploading'},'preview':{'uploaded','mapping','ready','invalid','error'},'version':{'ready','error'},'commit':{'ready'}}
+            allowed={'inspect':{'uploading'},'preview':{'uploaded','mapping','ready','invalid','error'},'version':{'ready','error'},'commit':{'ready'},'statement-compare':{'ready','error'}}
             if self.process is not None and self.process.poll() is None and (self.process_id!=ident or meta['status'] not in ('inspecting','checking','committing','uploading')):
                 try:self.process.wait(timeout=2)
                 except subprocess.TimeoutExpired:pass
@@ -417,16 +431,19 @@ class Jobs:
                 raise Rejected('Дождитесь текущей операции импорта')
             if self.active!=ident:raise Rejected('Начата другая загрузка; загрузите файл заново')
             if settings is not None:
-                if action=='version':
+                if action=='statement-compare':
+                    meta['statementChoices']=settings;meta['statementConfirmedToken']=None
+                elif action=='version':
                     meta['versionSettings']=settings;meta['message']='';meta.pop('versionPlan',None);meta.pop('confirmedVersionToken',None)
                 else:
                     meta['settings']=settings
                     meta.update(processed=0,accepted=0,rejected=0,rows=[],errors=[],missing=[],message='',warning='',formulaCells=0)
                     meta.pop('versionPlan',None);meta.pop('confirmedVersionToken',None)
                     meta.pop('versionSettings',None)
+                    meta.pop('statementPlan',None);meta.pop('statementChoices',None);meta.pop('statementConfirmedToken',None)
                     for key in ('summary',):meta.pop(key,None)
             meta['action']=action
-            meta['status']={'inspect':'inspecting','preview':'checking','version':'checking','commit':'committing'}[action]
+            meta['status']={'inspect':'inspecting','preview':'checking','version':'checking','commit':'committing','statement-compare':'checking'}[action]
             write_meta(folder,meta)
             log=(folder/'worker.log').open('wb')
             self.process=subprocess.Popen([sys.executable,'-m','server.decision_import',str(folder),action],
