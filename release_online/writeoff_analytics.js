@@ -86,7 +86,7 @@
    <section class="card"><div class="meta-list"><div><small>Дата инвентаризации / акта</small><strong>${esc(fmtDate(d.date))}</strong></div><div><small>Акт</small><strong>${esc(d.document)}</strong></div><div><small>Отчётный квартал</small><strong>${d.reportPeriods.map(esc).join(', ')||'—'}</strong></div></div>
    ${d.periodMismatch?'<p class="notice warn">Дата акта и отчётный квартал отличаются. Оба значения сохранены; период автоматически не меняется.</p>':''}
    <div class="ws-totals">${Object.keys(METRICS).map(k=>`<div><small>${METRICS[k]}</small><strong>${metricCell(d.metrics,k)}</strong></div>`).join('')}</div>
-   ${d.reviewRows?`<p class="notice warn">${d.reviewRows} позиций требует сверки. Значения источника не исправляются автоматически.</p>`:''}
+   ${d.reviewRows?`<p class="notice warn">${d.reviewRows} позиций требует сверки. Значения источника не исправляются автоматически. ${btn('Показать позиции для сверки','review-rows')}</p>`:''}
    <div class="actions-row"><label><input type="checkbox" data-ws-matches${w.matchesOnly?' checked':''}> Только совпавшие позиции (${d.matchingRows})</label>${btn('Ведомость XLSX','export-detail','data-ws-ext="xlsx"')}${btn('CSV','export-detail','data-ws-ext="csv"')}${btn('История версий','history')}</div><p class="small muted">Область выгрузки: ${esc(d.exportScope)} · все страницы</p></section>
    <section class="card section-gap"><div class="table-wrap ws-position-wrap"><table class="table ws-position-table"><thead><tr>${Object.entries(FIELDS).map(([k,l])=>`<th class="${k==='toolType'?'ws-sticky':''}">${esc(l)}</th>`).join('')}<th>Источник / автор / время</th><th></th></tr></thead><tbody>${visible.map(r=>`<tr>${Object.keys(FIELDS).map(k=>`<td class="${k==='toolType'?'ws-sticky':''}">${['decision','comment'].includes(k)?`<details><summary>${esc(String(r[k]||'—').slice(0,65))}</summary><div class="ws-long-text">${text(r[k],k)}</div></details>`:text(r[k],k)}</td>`).join('')}<td>${esc(r.origin)}<br>${esc(r.authorId||'')}<br>${esc(r.recordedAt||'')}${r.review?.length?`<small class="ws-incomplete">${r.review.map(esc).join('<br>')}</small>`:''}</td><td>${manager()?btn('Редактировать','edit',`data-ws-id="${r.id}"`):''}</td></tr>`).join('')}</tbody></table></div>
    <div class="ws-position-cards">${visible.map(r=>`<article class="card"><h3>${esc(r.toolType)}</h3><dl>${Object.entries(FIELDS).map(([k,l])=>`<div><dt>${esc(l)}</dt><dd class="ws-long-text">${text(r[k],k)}</dd></div>`).join('')}</dl>${r.review?.length?`<p class="notice warn">${r.review.map(esc).join('<br>')}</p>`:''}<p class="small muted">${esc(r.origin)} · ${esc(r.authorId||'')} · ${esc(r.recordedAt||'')}</p>${manager()?btn('Редактировать','edit',`data-ws-id="${r.id}"`):''}</article>`).join('')}</div>
@@ -150,7 +150,7 @@
  }
  function renderEditor(){
   const e=state.editor,site=e.header.siteId;
-  openModal(`<form id="ws-editor"><div class="notice">Сохранение создаёт ведомость списаний. Первичная инвентаризация, опись и пересчёт не создаются.</div><fieldset ${e.statementId?'disabled':''}><div class="form-grid"><div class="field"><label>Объект *</label><select id="ws-site" required ${e.siteLocked?'disabled':''}>${option('','Выберите объект',site)}${db.sites.map(s=>option(s.id,s.name,site)).join('')}</select></div><div class="field"><label>Дата инвентаризации / акта *</label><input type="date" id="ws-date" value="${attr(e.header.date||'')}" required></div><div class="field"><label>Акт *</label><input id="ws-document" value="${attr(e.header.document||'')}" maxlength="500" required></div><div class="field"><label>Отчётный квартал *</label><input id="ws-period" value="${attr(e.header.reportPeriod||'')}" pattern="[0-9]{4}-Q[1-4]" required><small>Можно изменить предложенный квартал. Дата акта сохранится.</small></div></div></fieldset><div id="ws-editor-rows">${editorRows()}</div><div id="ws-editor-totals" class="notice section-gap"></div><div id="wo-feedback" role="alert"></div><div id="ws-conflict"></div></form>`,e.statementId?'Позиции ведомости списаний':'Новая ведомость списаний','Исходные версии и история сохраняются',true,`${btn('Отмена','cancel-edit')}${!e.recordId?btn('Добавить строку','more-edit-row'):''}${btn(e.frozen?'Повторить ту же отправку':'Сохранить ведомость','save-editor','',true)}`);
+  openModal(`<form id="ws-editor"><div class="notice">Сохранение создаёт ведомость списаний. Первичная инвентаризация, опись и пересчёт не создаются.</div><fieldset ${e.statementId&&!e.periodChoice?'disabled':''}><div class="form-grid"><div class="field"><label>Объект *</label><select id="ws-site" required ${e.siteLocked||e.statementId?'disabled':''}>${option('','Выберите объект',site)}${db.sites.map(s=>option(s.id,s.name,site)).join('')}</select></div><div class="field"><label>Дата инвентаризации / акта *</label><input ${e.statementId?'disabled':''} type="date" id="ws-date" value="${attr(e.header.date||'')}" required></div><div class="field"><label>Акт *</label><input ${e.statementId?'disabled':''} id="ws-document" value="${attr(e.header.document||'')}" maxlength="500" required></div><div class="field"><label>Отчётный квартал *</label><input id="ws-period" value="${attr(e.header.reportPeriod||'')}" pattern="[0-9]{4}-Q[1-4]" required><small>${e.periodChoice?'В действующих строках разные отчётные кварталы. Выберите период новой позиции явно.':'Можно изменить предложенный квартал. Дата акта сохранится.'}</small></div></div></fieldset><div id="ws-editor-rows">${editorRows()}</div><div id="ws-editor-totals" class="notice section-gap"></div><div id="wo-feedback" role="alert"></div><div id="ws-conflict"></div></form>`,e.statementId?'Позиции ведомости списаний':'Новая ведомость списаний','Исходные версии и история сохраняются',true,`${btn('Отмена','cancel-edit')}${!e.recordId?btn('Добавить строку','more-edit-row'):''}${btn(e.frozen?'Повторить ту же отправку':'Сохранить ведомость','save-editor','',true)}`);
   updateEditorTotals();
  }
  function captureEditor(){
@@ -183,8 +183,8 @@
  function openEditor(w,row=null){
   if(!manager())return;
   const d=dataset(w).data;
-  state.editor={siteLocked:!!w.site,statementId:w.selected,revision:d?.revision||'',recordId:row?.id||null,lineage:row?._lineage||null,
-   operationId:crypto.randomUUID().replaceAll('-',''),header:{siteId:w.site||d?.siteId||'',date:d?.date||today(),document:d?.document||'',reportPeriod:row?.reportPeriod||d?.reportPeriods?.[0]||today().slice(0,4)+'-Q'+(Math.floor((Number(today().slice(5,7))-1)/3)+1)},
+  state.editor={siteLocked:!!w.site,statementId:w.selected,revision:d?.revision||'',periodChoice:!!(w.selected&&!row&&d?.reportPeriods?.length>1),recordId:row?.id||null,lineage:row?._lineage||null,
+   operationId:crypto.randomUUID().replaceAll('-',''),header:{siteId:w.site||d?.siteId||'',date:d?.date||today(),document:d?.document||'',reportPeriod:row?.reportPeriod||(w.selected&&d?.reportPeriods?.length>1?'':d?.reportPeriods?.[0])||(!w.selected?today().slice(0,4)+'-Q'+(Math.floor((Number(today().slice(5,7))-1)/3)+1):'')},
    rows:[row?Object.fromEntries(Object.keys(FIELDS).filter(k=>!['sourceId','site','date','document'].includes(k)).map(k=>[k,row[k]??''])):{decisionType:'Списание',quantity:'',cost:'',toolType:''}],payload:null,frozen:false};
   renderEditor();
  }
@@ -200,7 +200,7 @@
    const result=await post('/api/writeoff-statements'+(e.statementId?'/'+e.statementId:''),e.payload);
    const w=current();w.selected=result.id;w.detailPage=1;state.editor=null;closeModal();await changed();toast('Ведомость сохранена. Итоги и графики обновлены.');
   }catch(error){
-   if([409,422,403,404].includes(error.status)){e.frozen=false;e.payload=null;e.operationId=crypto.randomUUID().replaceAll('-','');for(const el of document.querySelectorAll('.ws-edit-row'))el.disabled=false;const headerFields=document.querySelector('#ws-editor>fieldset');if(headerFields)headerFields.disabled=!!e.statementId;}
+   if([409,422,403,404].includes(error.status)){e.frozen=false;e.payload=null;e.operationId=crypto.randomUUID().replaceAll('-','');for(const el of document.querySelectorAll('.ws-edit-row'))el.disabled=false;const headerFields=document.querySelector('#ws-editor>fieldset');if(headerFields)headerFields.disabled=!!e.statementId&&!e.periodChoice;}
    let message=esc(error.message);
    if(Array.isArray(error.detail))message+='<ul>'+error.detail.map(f=>`<li>${esc((f.loc||[]).slice(1).join(' → '))}: ${esc(f.msg||'Проверьте значение')}</li>`).join('')+'</ul>';
    if(Array.isArray(error.detail?.fields))message+='<ul>'+error.detail.fields.map(f=>`<li>${esc(f.field)}: ${esc(f.reason)}</li>`).join('')+'</ul>';
@@ -297,7 +297,7 @@
   const blob=await r.blob(),link=document.createElement('a'),href=URL.createObjectURL(blob);
   link.href=href;link.download=r.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/)?.[1]||'instrakt-writeoff.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
  }
- function openStatement(w,id){w.scroll=scrollY;w.selected=id;w.detailPage=1;reload();scrollTo(0,0)}
+ function openStatement(w,id){w.scroll=scrollY;w.selected=id;w.detailPage=1;w.matchesOnly=false;reload();scrollTo(0,0)}
  document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('tr[data-ws-open]')){openStatement(current(),e.target.dataset.wsOpen)}});
  document.addEventListener('submit',e=>{if(e.target.id==='ws-editor'||e.target.id==='ws-filters'){e.preventDefault();if(e.target.id==='ws-editor')saveEditor().catch(x=>toast(x.message,true));else{const w=current();for(const el of e.target.querySelectorAll('[data-ws-filter]'))w.filters[el.dataset.wsFilter]=el.value;w.page=1;reload()}}});
  document.addEventListener('input',e=>{
@@ -339,6 +339,7 @@
   if(action==='more-edit-row'){captureEditor();state.editor.rows.push({decisionType:'Списание',quantity:'',cost:'',toolType:''});renderEditor();return}
   if(action==='drop-edit-row'){captureEditor();state.editor.rows.splice(Number(target.dataset.wsIndex),1);renderEditor();return}
   if(action==='back'){w.selected=null;w.restoreScroll=true;reload();return}
+  if(action==='review-rows'){w.filters.recovery='review';w.matchesOnly=true;w.detailPage=1;reload();return}
   if(action==='clear'){w.filters={};w.page=1;reload();return}
   if(action==='reload'){reload();return}
   if(action==='page'){w.page+=Number(target.dataset.wsStep);reload();return}

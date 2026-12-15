@@ -165,3 +165,14 @@ class Statements(unittest.TestCase):
         r=self.manager.post('/api/decision-imports/'+ident+'/statement-confirm',json={'token':job['statementPlan']['token']})
         self.assertEqual(r.status_code,200,r.text);self.assertEqual(self.wait(ident)['status'],'done')
         self.assertEqual(self.detail(key)['totalRows'],2)
+
+    def test_conflicting_report_quarters_remain_one_statement_and_surface_review(self):
+        key,_=self.create(rows=[line(),line(toolType='ДЕМО · Пила')])
+        before=self.detail(key)
+        self.edit(key,{'comment':'ДЕМО · Уточнение периода'},
+                  header=self.header(reportPeriod='2031-Q3'))
+        after=self.detail(key)
+        self.assertEqual(after['reportPeriods'],['2031-Q2','2031-Q3'])
+        self.assertTrue(after['periodMismatch'])
+        self.assertEqual(self.register()['total'],1)
+        self.assertEqual(after['metrics']['cost']['value'],before['metrics']['cost']['value'])
