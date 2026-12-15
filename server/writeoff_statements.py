@@ -140,7 +140,7 @@ def position_matches(row, q):
     return True
 
 def revision(rows):
-    return digest(sorted([[r['id'], r['currentVersion']] for r in rows]))
+    return digest(sorted(r['id'] for r in rows))
 
 def statement(rows, q=None):
     first = rows[0]

@@ -39,3 +39,23 @@ class Calculations(unittest.TestCase):
         g=graphs(rows,2031)['groups']['sites']['series'][0]
         self.assertEqual(g['residual'],['15','0',None,'3'])
         self.assertEqual(g['delta'],['-15',None,None,'-12'])
+
+class ReleaseRoutePolicy(unittest.TestCase):
+    def test_explicit_statement_methods_preserve_feature_gate_and_deny_unknown_writes(self):
+        import os
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        from server.offline_release import Policy
+        policy=Policy('off','a'*32,frozenset())
+        with patch.dict(os.environ,{'KSU_WRITEOFF_ANALYTICS_ENABLED':'on'}):
+            for path,method in [('/api/writeoff-statements','GET'),('/api/writeoff-statements','POST'),
+                ('/api/writeoff-statements-overview','GET'),('/api/writeoff-statements/export.csv','GET'),
+                ('/api/writeoff-statements/'+'a'*64+'/history','GET'),
+                ('/api/decision-imports/'+'a'*32+'/statement-confirm','POST'),
+                ('/api/decision-imports/'+'a'*32+'/statement-comparison','GET')]:
+                policy.routes(path,method)
+            for path,method in [('/api/writeoff-statements','DELETE'),
+                 ('/api/writeoff-statements/'+'a'*64+'/unknown','POST')]:
+                with self.assertRaises(HTTPException):policy.routes(path,method)
+        with patch.dict(os.environ,{'KSU_WRITEOFF_ANALYTICS_ENABLED':'off'}):
+            with self.assertRaises(HTTPException):policy.routes('/api/writeoff-statements','GET')

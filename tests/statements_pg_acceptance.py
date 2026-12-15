@@ -118,11 +118,15 @@ def run(output):
                     doc,version=initial_document(con,signature,'s2',data,accounts['manager'],now(),seen)
                     con.execute('insert into decision_entries values(?,?,?,?,?)',(ident,doc,version,'s2',None))
             a=statement_key('s2','2031-02-01','ДЕМО · Общий номер');b=statement_key('s2','2031-02-02','ДЕМО · Общий номер')
-            before=detail(b)['rows']
+            before_statement=detail(b);before=before_statement['rows']
             ident,job=upload(workbook([source(sourceId='legacy-1',document='ДЕМО · Общий номер',date='2031-02-01',site='ДЕМО · Юг',cost='27')]))
             commit(ident,job)
             assert detail(a)['metrics']['cost']['value']=='27'
-            assert detail(b)['rows']==before
+            after_neighbour=detail(b)
+            # Physical document head advances, but no neighbour source row/version
+            # is replaced and the statement's optimistic token stays unchanged.
+            assert [{k:v for k,v in r.items() if k!='currentVersion'} for r in after_neighbour['rows']]==[{k:v for k,v in r.items() if k!='currentVersion'} for r in before]
+            assert after_neighbour['revision']==before_statement['revision']
             override=manager.post('/api/writeoff-analytics/documents/'+doc+'/inventory-date',json={
                 'expectedVersion':detail(b)['rows'][0]['currentVersion'],'mode':'exclude','date':None,
                 'reason':'ДЕМО · Историческая отметка для сверки','mutationId':uuid4().hex})
@@ -214,6 +218,12 @@ def run(output):
                     page.locator('[data-ws-field=cost]').fill('0')
                     page.locator('[data-ws-field=residual]').fill('0')
                     page.screenshot(path=str(out/'04-add-position.png'),full_page=False)
+                    page.locator('[data-ws-field=cost]').fill('invalid')
+                    page.locator('[data-wo-action=save-editor]').click()
+                    expect(page.locator('#wo-feedback')).to_contain_text('Некорректное число',timeout=20000)
+                    expect(page.locator('[data-ws-field=cost]')).to_have_value('invalid')
+                    expect(page.locator('[data-ws-field=cost]')).to_be_enabled()
+                    page.locator('[data-ws-field=cost]').fill('0')
                     page.locator('[data-wo-action=save-editor]').click()
                     expect(page.locator('#ws-editor')).to_have_count(0,timeout=20000)
                     expect(page.locator('.ws-position-table')).to_contain_text('ДЕМО · Добавленная вручную рулетка',timeout=20000)
