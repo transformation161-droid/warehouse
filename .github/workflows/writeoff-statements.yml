@@ -23,6 +23,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m compileall -q server tests
+      - name: JavaScript syntax
+        run: node --check release_online/writeoff_analytics.js && node --check release_online/statement_charts.js
       - name: Changed calculations and write paths
         run: python -m unittest -v tests.test_statement_domain tests.test_writeoff_statements
       - name: Preserve accepted drafts, visit linking, deployment and PostgreSQL policies

@@ -234,9 +234,10 @@ def preview(folder, db):
                     status='ready' if accepted and not rejected else 'invalid',signature=signature,missing=[],processed=processed,
                     accepted=accepted,rejected=rejected,skipped=empty,normalizedBytes=size,errors=errors,rows=samples,
                     excelRoundingCells=rounded_cells,formulaCells=formula_count,unknownSites=sorted(unknown_sites),warning='Использованы сохранённые Excel значения; их актуальность не пересчитывается' if formula_count else '')
+        from .writeoff_release import enabled
+        if enabled() and meta['status']=='ready':meta['status']='checking'
         write_meta(folder,meta)
-    from .writeoff_release import enabled
-    if enabled() and meta['status']=='ready':
+    if enabled() and meta['status']=='checking':
         from .statement_import import prepare
         prepare(folder,db)
 
@@ -336,7 +337,7 @@ def worker_main(folder, action):
         elif action=='commit':commit(folder,db)
         elif action=='statement-compare':
             from .statement_import import prepare
-            meta=read_meta(folder);meta['status']='ready';write_meta(folder,meta)
+            meta=read_meta(folder);meta['status']='checking';write_meta(folder,meta)
             prepare(folder,db)
         else:raise Rejected('Неизвестная операция импорта')
     except Exception as error:

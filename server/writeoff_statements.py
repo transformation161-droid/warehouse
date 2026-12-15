@@ -131,7 +131,7 @@ def position_matches(row, q):
     return True
 
 def revision(rows):
-    return digest(sorted([[r['id'], r['currentVersion'], r.get('legacyDateMethod')] for r in rows]))
+    return digest(sorted([[r['id'], r['currentVersion']] for r in rows]))
 
 def statement(rows, q=None):
     first = rows[0]
@@ -312,9 +312,10 @@ def transaction_rows(con, site=''):
     return result
 
 def overview(db, actor, year):
-    rows = [r for r in rows_for(db, actor) if str(r.get('date') or '').startswith(str(year)+'-')]
+    all_rows = rows_for(db, actor)
+    rows = [r for r in all_rows if str(r.get('date') or '').startswith(str(year)+'-')]
     shortage = [r for r in rows if str(r.get('reason') or '').strip().casefold() == 'недостача']
-    return {'year':year, 'hasData':bool(rows), 'metrics':metrics(rows),
+    return {'year':year, 'years':sorted({int(r['date'][:4]) for r in all_rows if r.get('date')}), 'hasData':bool(rows), 'metrics':metrics(rows),
             'shortage':metrics(shortage), 'reviewRows':sum(bool(r['review']) for r in rows),
             'statementCount':len({r['statementId'] for r in rows}),
             'basis':'Год инвентаризации, включая позднее внесённые возвраты'}
@@ -331,7 +332,6 @@ def export(db, actor, q, ident, extension):
         headers = list(FIELDS.values())+['Отчётный квартал','Источник','Автор','Время записи']
         table = [[r.get(f) for f in FIELDS]+[r.get('reportPeriod'),r['origin'],r.get('authorId'),r.get('recordedAt')] for r in rows]
     else:
-        all_data = register(db, actor, q.model_copy(update={'page':1, 'limit':100}))
         # Export all matching statements, not only the current page or 100 rows.
         groups = {}
         for r in rows:

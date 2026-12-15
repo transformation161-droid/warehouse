@@ -115,7 +115,7 @@ def calculate(con, stage, meta, choices):
 
 def prepare(folder,db):
     meta = read_meta(folder)
-    if meta['status'] != 'ready' or meta.get('rejected'):
+    if meta['status'] not in ('ready','checking') or meta.get('rejected'):
         return
     actor = actor_for(db,meta['actor'])
     if actor['role'] != 'manager':
@@ -126,6 +126,7 @@ def prepare(folder,db):
     meta['statementPlan']['sample'] = plan['rows'][:100]
     meta['summary']['statements'] = plan['statementCount']
     meta['statementConfirmedToken'] = None
+    meta['status'] = 'ready'
     with closing(sqlite3.connect(Path(folder)/'rows.sqlite3')) as stage:
         stage.execute('create table if not exists statement_comparison(number integer primary key,data text not null)')
         stage.execute('delete from statement_comparison')
