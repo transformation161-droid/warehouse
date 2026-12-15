@@ -144,3 +144,24 @@ class Statements(unittest.TestCase):
         d=r.json();self.assertEqual(d['metrics']['reimbursed']['value'],'22')
         self.assertEqual(d['shortage']['cost']['value'],'70')
         self.assertEqual(d['shortage']['residual']['value'],'30')
+
+    def test_equal_real_rows_remain_distinct_and_ambiguous_blank_ids_require_mapping(self):
+        ident,_=self.upload([source(sourceId='synthetic-equal-a'),source(sourceId='synthetic-equal-b')])
+        self.commit(ident)
+        key=statement_key('s1','2031-04-03','ДЕМО · Акт-A')
+        self.assertEqual(self.detail(key)['totalRows'],2)
+        # New source without IDs must not silently collapse either real position.
+        ident,job=self.upload([source(sourceId=None),source(sourceId=None)])
+        self.assertFalse(job['statementPlan']['ready'])
+        self.assertEqual(self.manager.post('/api/decision-imports/'+ident+'/statement-confirm',
+            json={'token':job['statementPlan']['token']}).status_code,409)
+        self.assertEqual(self.detail(key)['totalRows'],2)
+        old=self.detail(key)['rows']
+        comparison=self.manager.get('/api/decision-imports/'+ident+'/statement-comparison').json()['rows']
+        choices={str(p['row']):{'action':'keep','oldId':old[i]['id']} for i,p in enumerate(comparison)}
+        r=self.manager.post('/api/decision-imports/'+ident+'/statement-compare',json={'choices':choices})
+        self.assertEqual(r.status_code,200,r.text);job=self.wait(ident)
+        self.assertTrue(job['statementPlan']['ready'])
+        r=self.manager.post('/api/decision-imports/'+ident+'/statement-confirm',json={'token':job['statementPlan']['token']})
+        self.assertEqual(r.status_code,200,r.text);self.assertEqual(self.wait(ident)['status'],'done')
+        self.assertEqual(self.detail(key)['totalRows'],2)

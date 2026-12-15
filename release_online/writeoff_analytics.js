@@ -198,8 +198,9 @@
    const result=await post('/api/writeoff-statements'+(e.statementId?'/'+e.statementId:''),e.payload);
    const w=current();w.selected=result.id;w.detailPage=1;state.editor=null;closeModal();await changed();toast('Ведомость сохранена. Итоги и графики обновлены.');
   }catch(error){
-   if([409,422,403,404].includes(error.status)){e.frozen=false;e.payload=null;e.operationId=crypto.randomUUID().replaceAll('-','');for(const el of document.querySelectorAll('.ws-edit-row'))el.disabled=false;}
+   if([409,422,403,404].includes(error.status)){e.frozen=false;e.payload=null;e.operationId=crypto.randomUUID().replaceAll('-','');for(const el of document.querySelectorAll('.ws-edit-row'))el.disabled=false;const headerFields=document.querySelector('#ws-editor>fieldset');if(headerFields)headerFields.disabled=!!e.statementId;}
    let message=esc(error.message);
+   if(Array.isArray(error.detail))message+='<ul>'+error.detail.map(f=>`<li>${esc((f.loc||[]).slice(1).join(' → '))}: ${esc(f.msg||'Проверьте значение')}</li>`).join('')+'</ul>';
    if(Array.isArray(error.detail?.fields))message+='<ul>'+error.detail.fields.map(f=>`<li>${esc(f.field)}: ${esc(f.reason)}</li>`).join('')+'</ul>';
    if(error.detail?.statementId)message+=`<p>${btn('Открыть существующую ведомость','open-existing',`data-ws-id="${error.detail.statementId}"`)}</p>`;
    if(error.status===409&&e.statementId)message+=`<p>${btn('Сверить актуальную версию','review-conflict')}</p>`;
