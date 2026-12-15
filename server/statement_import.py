@@ -234,6 +234,8 @@ def install(app,db,jobs,auth):
     def confirm(ident:str,body:Confirm,request:Request):
         actor,folder,meta = get(ident,request)
         plan = meta.get('statementPlan') or {}
+        if meta['status'] in ('done','committing') and meta.get('statementConfirmedToken')==body.token and plan.get('token')==body.token:
+            return {'id':ident,'status':meta['status'],'duplicate':True}
         if meta['status'] != 'ready' or not plan.get('ready') or plan.get('token') != body.token:
             raise HTTPException(409,'Повторите сверку текущего набора')
         meta['statementConfirmedToken'] = body.token;write_meta(folder,meta)
