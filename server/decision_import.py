@@ -143,6 +143,8 @@ def normalize(number, cells, mapping, sites, date1904):
 
 def preview(folder, db):
     meta=read_meta(folder);settings=meta['settings'];actor=actor_for(db,meta['actor'])
+    from .writeoff_release import enabled
+    if enabled() and meta['sheets'][settings['sheet']]['name']!='Ввод_списаний':raise Rejected('Для реестра нужен построчный лист «Ввод_списаний»; своды аналитики не импортируются')
     check_storage(db.path,reserve=192*1024*1024)
     for old in list(Path(folder).glob('inspect-*'))+list(Path(folder).glob('preview-*')):
         if old.is_dir() and not old.is_symlink():shutil.rmtree(old)

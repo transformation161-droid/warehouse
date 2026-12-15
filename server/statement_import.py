@@ -47,11 +47,14 @@ def calculate(con, stage, meta, choices):
     sheet = meta['sheets'][meta['settings']['sheet']]['name']
     physical = {(r['file_sha'],r['sheet'],r['source_row']):follow(r['id'])
                 for r in con.execute('select id,file_sha,sheet,source_row from decision_records')}
-    aliases = {}
+    aliases = {};source_aliases = {}
     for value in con.execute('select raw_json from imports'):
         info = json.loads(value[0])
         for claim in info.get('statementClaims',[]):
-            aliases[(claim['file'],claim['sheet'],claim['row'])] = follow(claim['id'])
+            target=follow(claim['id'])
+            aliases[(claim['file'],claim['sheet'],claim['row'])] = target
+            if claim.get('sourceId') and target in by_id:
+                source_aliases.setdefault((by_id[target]['statementId'],claim['sourceId']),set()).add(target)
     incoming = [(n,s,json.loads(encoded)) for n,s,encoded in stage.execute('select number,site_id,data from rows order by number')]
     repetitions = Counter((statement_key(s,r.get('date'),r.get('document')),core(r)) for _,s,r in incoming)
     used = set();plan = [];revisions = {}
@@ -80,7 +83,7 @@ def calculate(con, stage, meta, choices):
                 if old_id:
                     raise HTTPException(422,'Новая строка не должна ссылаться на прежнюю позицию')
         else:
-            candidates = [r for r in prior if r.get('sourceId') == row.get('sourceId') and row.get('sourceId')]
+            candidates = [r for r in prior if row.get('sourceId') and (r.get('sourceId') == row['sourceId'] or r['id'] in source_aliases.get((key,row['sourceId']),set()))]
             if len(candidates) == 1:
                 old = candidates[0]
                 kind = 'unchanged' if core(old) == core(row) else 'changed'

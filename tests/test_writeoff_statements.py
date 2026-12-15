@@ -57,7 +57,7 @@ class Statements(unittest.TestCase):
             time.sleep(.025)
         self.fail('Synthetic import deadline')
     def upload(self,rows,period='2031-Q2'):
-        r=self.manager.post('/api/decision-imports',content=workbook(rows),headers={'X-KSU-Filename':'SYNTHETIC.xlsx'})
+        r=self.manager.post('/api/decision-imports',content=rows if isinstance(rows,bytes) else workbook(rows),headers={'X-KSU-Filename':'SYNTHETIC.xlsx'})
         self.assertEqual(r.status_code,200,r.text);ident=r.json()['id'];self.wait(ident)
         r=self.manager.post('/api/decision-imports/'+ident+'/preview',json={
             'reportPeriod':period,'siteAliases':{'ДЕМО · Север':'s1','ДЕМО · Юг':'s2'},'aliasesConfirmed':True})
@@ -113,11 +113,11 @@ class Statements(unittest.TestCase):
 
     def test_manual_then_excel_unchanged_changed_new_and_same_file_preserve_manual(self):
         key,_=self.create()
-        ident,j=self.upload([source()])
+        file=workbook([source()]);ident,j=self.upload(file)
         self.assertEqual(j['statementPlan']['counts'].get('unchanged'),1)
         self.commit(ident);self.assertEqual(self.detail(key)['totalRows'],1)
         self.edit(key,{'reimbursed':'17'})
-        ident,j=self.upload([source()]);self.commit(ident)
+        ident,j=self.upload(file);self.commit(ident)
         self.assertEqual(self.detail(key)['metrics']['reimbursed']['value'],'17')
         ident,j=self.upload([source(reimbursed='19'),source(sourceId='synthetic-new',toolType='ДЕМО · Рулетка',quantity='0',cost='0',residual='0')])
         self.assertTrue(j['statementPlan']['confirmationRequired'])

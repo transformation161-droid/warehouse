@@ -67,12 +67,15 @@ def graphs(rows, year, site_scope=False):
     selected = [r for r in rows if r.get('reportPeriod', '').startswith(str(year)+'-Q')]
     groups = {}
     for group, field in (('sites', 'siteName'), ('tools', 'toolType'), ('reasons', 'reason')):
-        categories = sorted({str(r.get(field) or 'Не указано') for r in selected})
+        buckets = {}
+        for r in selected:
+            buckets.setdefault((str(r.get(field) or 'Не указано'), int(r['reportPeriod'][-1])), []).append(r)
+        categories = sorted({label for label, _ in buckets})
         series = []
         for label in categories:
             quarters = {}
             for q in range(1, 5):
-                part = [r for r in selected if str(r.get(field) or 'Не указано') == label and r['reportPeriod'] == f'{year}-Q{q}']
+                part = buckets.get((label,q), [])
                 # With actual source rows but no write-off decision the count is a
                 # confirmed zero; no source rows remains missing.
                 m = metrics(part) if part else None
