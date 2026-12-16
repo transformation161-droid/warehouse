@@ -3,10 +3,13 @@
 (function statementsUI(){
  const FIELDS={sourceId:'ID строки',date:'Дата акта',site:'Объект',document:'Документ',decisionType:'Тип решения',toolType:'Тип инструмента',quantity:'Количество',cost:'Первоначальная стоимость, ₽',residual:'Остаточная стоимость, ₽',reason:'Причина списания',caseCategory:'Категория случая',investigation:'Статус расследования',decision:'Результат / решение',reimbursable:'К возмещению, ₽',reimbursed:'Фактически возмещено, ₽',responsible:'Ответственное лицо / МОЛ',comment:'Комментарий'};
  const METRICS={quantity:'Списано, ед.',cost:'Первоначальная стоимость, ₽',residual:'Остаточная стоимость, ₽',reimbursable:'К возмещению, ₽',reimbursed:'Фактически возмещено, ₽'};
- const money=k=>k!=='quantity',format=(v,k)=>v==null?'—':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:k==='quantity'?6:4}).format(v)+(money(k)?' ₽':'');
+ const money=k=>k!=='quantity',format=(v,k)=>v==null?'—':new Intl.NumberFormat('ru-RU',{minimumFractionDigits:k==='quantity'?0:2,maximumFractionDigits:k==='quantity'?6:4}).format(v)+(money(k)?' ₽':'');
  const value=(m,k)=>m?.[k]?.value??null;
  const allowed=()=>sessionUser&&['manager','inspector'].includes(sessionUser.role);
- const manager=()=>sessionUser?.role==='manager';
+ const rights=()=>cached('/api/writeoff-statements/capabilities').data||{edit:false,owner:false};
+ const manager=()=>rights().edit;
+ const isOwner=()=>rights().owner;
+ const SHORT_METRICS={quantity:'Списано, ед.',cost:'Первоначальная, ₽',residual:'Остаточная, ₽',reimbursable:'К возмещению, ₽',reimbursed:'Возмещено, ₽'};
  const btn=(text,action,extra='',primary=false)=>`<button type="button" class="btn ${primary?'primary':'secondary'}" data-wo-action="${action}" ${extra}>${esc(text)}</button>`;
  const option=(v,text,selected)=>`<option value="${attr(v??'')}"${String(v??'')===String(selected??'')?' selected':''}>${esc(text)}</option>`;
  const state={owner:'',workspaces:new Map(),cache:new Map(),pending:new Set(),errors:new Map(),busy:false,job:null,importOptions:null,other:false,overviewYear:new Date().getFullYear(),editor:null,comparisonPage:1,choices:{}};
@@ -72,26 +75,22 @@
  function paging(page,limit,total,action='page'){
   return `<div class="actions-row section-gap ws-paging">${btn('Назад',action,`data-ws-step="-1"${page<=1?' disabled':''}`)}<span>Страница ${page} из ${Math.max(1,Math.ceil(total/limit))} · ${total} результатов</span>${btn('Далее',action,`data-ws-step="1"${page*limit>=total?' disabled':''}`)}</div>`;
  }
- function registry(w,d){
-  if(!d.total)return `<section class="card section-gap" id="ws-register"><h3>Реестр списаний по инвентаризациям</h3>${empty('Нет ведомостей для выбранного отбора','Создайте ведомость или загрузите построчный отчёт Excel. Инвентаризации без списаний в этот реестр не входят.')}</section>`;
-  return `<section class="card section-gap" id="ws-register"><div class="card-title-row"><div><h3 class="card-title">Реестр списаний по инвентаризациям</h3><div class="card-subtitle">${d.statementCount} ведомостей · ${esc(d.registerScope)}</div></div></div><div class="table-wrap"><table class="table ws-register-table"><thead><tr><th>Дата инвентаризации</th>${w.site?'':'<th>Объект</th>'}<th>Акт</th><th>Отчётный квартал</th>${Object.values(METRICS).map(l=>`<th>${esc(l)}</th>`).join('')}<th>Позиции / сверка</th></tr></thead><tbody>${d.rows.map(r=>`<tr data-ws-open="${r.id}" tabindex="0"><td>${esc(fmtDate(r.date))}</td>${w.site?'':`<td>${esc(r.siteName)}</td>`}<td><button class="link" data-ws-open="${r.id}">${esc(r.document)}</button></td><td>${r.reportPeriods.map(esc).join(', ')||'—'}${r.periodMismatch?'<small class="ws-incomplete">Отличается от даты акта</small>':''}</td>${Object.keys(METRICS).map(k=>`<td>${metricCell(r.metrics,k)}</td>`).join('')}<td>${r.matchingRows} совпало / ${r.rowCount} всего${r.reviewRows?`<small class="ws-incomplete">${r.reviewRows} — требует сверки</small>`:''}</td></tr>`).join('')}</tbody></table></div>${paging(d.page,d.limit,d.total)}</section>`;
- }
+function registry(w,d){
+ if(!d.total)return `<section class="card section-gap" id="ws-register"><h3>Реестр списаний по инвентаризациям</h3>${empty('Нет ведомостей для выбранного отбора')}</section>`;
+ return `<section class="card section-gap" id="ws-register"><h3 class="card-title">Реестр списаний по инвентаризациям</h3><p class="card-subtitle">${d.statementCount} ведомостей · ${esc(d.registerScope)}</p><div class="ws-register-rows">${d.rows.map(r=>`<article class="ws-ledger-row" tabindex="0" data-ws-open="${r.id}"><div class="ws-reg-head"><div><strong>${esc(fmtDate(r.date))}</strong><small>${r.reportPeriods.map(esc).join(', ')||'—'}${r.periodMismatch?' · отличается от даты акта':''}</small></div><div>${w.site?'':`<div class="ws-reg-site">${esc(r.siteName)}</div>`}<button class="link" data-ws-open="${r.id}">${esc(r.document)}</button><small>${r.matchingRows} совпало / ${r.rowCount} позиций${r.reviewRows?` · ${r.reviewRows} требует сверки`:''}</small></div>${isOwner()?`<details class="ws-menu" data-ws-no-open><summary>Действия</summary><div>${btn('Удалить ведомость','remove-statement',`data-ws-statement="${r.id}"`)}</div></details>`:''}</div><div class="ws-register-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div data-ws-total="${k}"><small>${esc(l)}</small><strong>${metricCell(r.metrics,k)}</strong></div>`).join('')}</div></article>`).join('')}</div>${paging(d.page,d.limit,d.total)}</section>`;
+}
  function graphView(w,d){
   return `<section class="section-gap" id="ws-graphs"><div class="filterbar"><div class="tab-line">${[['sites','Динамика стоимости и количества'],['tools','Динамика по типам инструмента'],['reasons','Динамика по причинам списания']].map(([k,l])=>`<button class="${w.group===k?'active':''}" data-ws-group="${k}">${esc(l)}</button>`).join('')}</div><div class="field"><label>Год графиков</label><select data-ws-filter="graphYear">${[...new Set([...d.reportYears,d.graphYear])].sort().map(y=>option(y,y,d.graphYear)).join('')}</select></div><label class="small"><input type="checkbox" data-ws-values${w.showValues?' checked':''}> Показывать значения</label></div><p class="notice">${esc(d.graphScope)}. Выгрузка реестра содержит полные ведомости; выгрузка ведомости учитывает переключатель совпадений.</p>${w.filters.reportPeriod?'<p class="notice">Выбран один квартал. Для сравнений II−I, III−II, IV−III и IV−I сбросьте квартал и откройте весь год.</p>':''}${window.WriteoffStatementCharts.render(d.graphs,{group:w.group,showValues:w.showValues})}</section>`;
  }
- function detailView(w,d){
-  const text=(v,k)=>k==='decision'||k==='comment'?window.WriteoffStatement.text(v):esc(v??'—');
-  const visible=d.rows;
-  return `${heading('Ведомость списаний',`${d.siteName} · ${fmtDate(d.date)} · ${d.document}`,btn('Назад к реестру','back')+(manager()?btn('Добавить строку','add','',true):''))}
-   <section class="card"><div class="meta-list"><div><small>Дата инвентаризации / акта</small><strong>${esc(fmtDate(d.date))}</strong></div><div><small>Акт</small><strong>${esc(d.document)}</strong></div><div><small>Отчётный квартал</small><strong>${d.reportPeriods.map(esc).join(', ')||'—'}</strong></div></div>
-   ${d.periodMismatch?'<p class="notice warn">Дата акта и отчётный квартал отличаются. Оба значения сохранены; период автоматически не меняется.</p>':''}
-   <div class="ws-totals">${Object.keys(METRICS).map(k=>`<div><small>${METRICS[k]}</small><strong>${metricCell(d.metrics,k)}</strong></div>`).join('')}</div>
-   ${d.reviewRows?`<p class="notice warn">${d.reviewRows} позиций требует сверки. Значения источника не исправляются автоматически. ${btn('Показать позиции для сверки','review-rows')}</p>`:''}
-   <div class="actions-row"><label><input type="checkbox" data-ws-matches${w.matchesOnly?' checked':''}> Только совпавшие позиции (${d.matchingRows})</label>${btn('Ведомость XLSX','export-detail','data-ws-ext="xlsx"')}${btn('CSV','export-detail','data-ws-ext="csv"')}${btn('История версий','history')}</div><p class="small muted">Область выгрузки: ${esc(d.exportScope)} · все страницы</p></section>
-   <section class="card section-gap"><div class="table-wrap ws-position-wrap"><table class="table ws-position-table"><thead><tr>${Object.entries(FIELDS).map(([k,l])=>`<th class="${k==='toolType'?'ws-sticky':''}">${esc(l)}</th>`).join('')}<th>Источник / автор / время</th><th></th></tr></thead><tbody>${visible.map(r=>`<tr>${Object.keys(FIELDS).map(k=>`<td class="${k==='toolType'?'ws-sticky':''}">${['decision','comment'].includes(k)?`<details><summary>${esc(String(r[k]||'—').slice(0,65))}</summary><div class="ws-long-text">${text(r[k],k)}</div></details>`:text(r[k],k)}</td>`).join('')}<td>${esc(r.origin)}<br>${esc(r.authorId||'')}<br>${esc(r.recordedAt||'')}${r.review?.length?`<small class="ws-incomplete">${r.review.map(esc).join('<br>')}</small>`:''}</td><td>${manager()?btn('Редактировать','edit',`data-ws-id="${r.id}"`):''}</td></tr>`).join('')}</tbody></table></div>
-   <div class="ws-position-cards">${visible.map(r=>`<article class="card"><h3>${esc(r.toolType)}</h3><dl>${Object.entries(FIELDS).map(([k,l])=>`<div><dt>${esc(l)}</dt><dd class="ws-long-text">${text(r[k],k)}</dd></div>`).join('')}</dl>${r.review?.length?`<p class="notice warn">${r.review.map(esc).join('<br>')}</p>`:''}<p class="small muted">${esc(r.origin)} · ${esc(r.authorId||'')} · ${esc(r.recordedAt||'')}</p>${manager()?btn('Редактировать','edit',`data-ws-id="${r.id}"`):''}</article>`).join('')}</div>
-   ${paging(d.page,d.limit,d.totalRows,'detail-page')}</section>`;
- }
+function detailView(w,d){
+ const text=(v,k)=>['decision','comment'].includes(k)?window.WriteoffStatement.text(v):esc(v??'—');
+ const extra=r=>`<dl class="ws-details-grid">${Object.entries(FIELDS).map(([k,l])=>`<div data-ws-source-field="${k}"><dt>${esc(l)}</dt><dd class="ws-long-text">${text(r[k],k)}</dd></div>`).join('')}<div><dt>Источник / автор / время</dt><dd>${esc(r.origin)} · ${esc(r.authorId||'')} · ${esc(r.recordedAt||'')}</dd></div></dl>`;
+ const actions=r=>`${manager()?btn('Изменить','edit',`data-ws-id="${r.id}"`):''}${isOwner()?`<details class="ws-menu" data-ws-no-open><summary>Действия</summary><div>${btn('Удалить строку','remove-row',`data-ws-id="${r.id}"`)}</div></details>`:''}`;
+ return `${heading('Ведомость списаний','',btn('Назад к реестру','back')+(manager()?btn('Добавить строку','add','',true):'')+(isOwner()?`<details class="ws-menu"><summary>Действия ведомости</summary><div>${btn('Удалить ведомость','remove-statement',`data-ws-statement="${d.id}"`)}</div></details>`:''))}
+ <section class="card"><div class="ws-statement-header"><div><small>Объект</small><strong>${esc(d.siteName)}</strong></div><div><small>Акт</small><strong>${esc(d.document)}</strong></div><div><small>Дата инвентаризации</small><strong>${esc(fmtDate(d.date))}</strong></div><div><small>Отчётный квартал</small><strong>${d.reportPeriods.map(esc).join(', ')}</strong></div></div>${d.periodMismatch?'<p class="notice warn">Дата акта и отчётный квартал различаются; оба значения сохранены.</p>':''}<div class="ws-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div><small>${esc(l)}</small><strong>${metricCell(d.metrics,k)}</strong></div>`).join('')}</div>${d.reviewRows?`<p class="notice warn">${d.reviewRows} позиций требует сверки. ${btn('Показать позиции для сверки','review-rows')}</p>`:''}<div class="actions-row"><label><input type="checkbox" data-ws-matches${w.matchesOnly?' checked':''}> Только совпавшие позиции (${d.matchingRows})</label>${btn('Ведомость XLSX','export-detail','data-ws-ext="xlsx"')}${btn('CSV','export-detail','data-ws-ext="csv"')}${btn('История версий','history')}</div><p class="small muted">Выгрузка: ${esc(d.exportScope)} · все страницы · все 17 исходных полей</p></section>
+ <section class="card section-gap"><div class="ws-position-wrap"><table class="table ws-position-table"><colgroup><col style="width:23%"><col style="width:7%">${'<col style="width:14%">'.repeat(4)}<col style="width:14%"></colgroup><thead><tr><th>Инструмент / причина</th>${Object.values(SHORT_METRICS).map(l=>`<th>${esc(l)}</th>`).join('')}<th>Действия</th></tr></thead><tbody>${d.rows.map(r=>`<tr data-ws-position="${r.id}"><td><strong>${esc(r.toolType)}</strong><small>${esc(r.reason||'Причина не указана')}</small>${r.review?.length?`<small class="ws-incomplete">${r.review.map(esc).join('; ')}</small>`:''}${btn(w.openRows?.has(r.id)?'Скрыть подробности':'Подробности','toggle-row',`data-ws-id="${r.id}"`)}</td>${Object.keys(SHORT_METRICS).map(k=>`<td class="ws-number">${format(r[k],k)}</td>`).join('')}<td class="ws-row-actions">${actions(r)}</td></tr>${w.openRows?.has(r.id)?`<tr class="ws-detail-row"><td colspan="7">${extra(r)}</td></tr>`:''}`).join('')}</tbody></table></div>
+ <div class="ws-position-cards">${d.rows.map(r=>`<article class="card" data-ws-position="${r.id}"><h3>${esc(r.toolType)}</h3><p>${esc(r.reason||'Причина не указана')}</p><dl class="ws-card-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div><dt>${esc(l)}</dt><dd>${format(r[k],k)}</dd></div>`).join('')}</dl><div class="actions-row">${actions(r)}</div><details><summary>Подробности позиции · все исходные поля</summary>${extra(r)}</details></article>`).join('')}</div>${paging(d.page,d.limit,d.totalRows,'detail-page')}</section>`;
+}
  function panel(site=''){
   const w=workspace(site),{data:d,error}=dataset(w);
   if(w.selected)return d?detailView(w,d):heading('Ведомость списаний','',btn('Назад к реестру','back'))+`<section class="card${error?' notice warn':''}">${error?esc(error):'Открываем ведомость…'}</section>`;
@@ -128,17 +127,18 @@
   return root.innerHTML;
  };
  const baseOverview=renderOverview;
- renderOverview=function(){
-  const html=baseOverview();if(!allowed())return html;syncOwner();
-  const {data:d,error}=cached('/api/writeoff-statements-overview?year='+state.overviewYear);
-  const root=document.createElement('div');root.innerHTML=html;
-  const target=[...root.querySelectorAll('.stat-card')].find(x=>['Недостачи по пересчётам','Сумма недостач'].includes(x.querySelector('.stat-label')?.textContent));
-  if(target){
-   const years=[...new Set([new Date().getFullYear(),state.overviewYear,...(d?.years||[])])].sort((a,b)=>b-a);
-   target.outerHTML=`<section class="stat-card ws-overview"><div class="stat-label">Списания по инвентаризациям</div><label class="small">Год инвентаризации <select data-ws-overview-year>${years.map(y=>option(y,y,state.overviewYear)).join('')}</select></label>${error?`<p role="alert">${esc(error)}</p>`:d?`<button class="link ws-overview-open" data-ws-overview><small>Фактически возмещено</small><strong class="ws-paid">${d.hasData?metricCell(d.metrics,'reimbursed'):'Нет данных'}</strong></button><div class="small">По инвентаризациям ${state.overviewYear} года, включая поздние возвраты</div><div class="small">К возмещению: ${d.hasData?metricCell(d.metrics,'reimbursable'):'—'}</div><div class="small">Недостача: первоначальная ${metricCell(d.shortage,'cost')}; остаточная ${metricCell(d.shortage,'residual')}</div>${d.reviewRows?`<button class="link ws-incomplete" data-ws-review>${d.reviewRows} позиций требует сверки</button>`:''}`:'<p>Загружаем данные…</p>'}</section>`;
-  }
-  return root.innerHTML;
- };
+ renderOverview=function newOverview(){
+ const html=baseOverview();if(!allowed())return html;syncOwner();
+ const {data:d,error}=cached('/api/writeoff-statements-overview?year='+state.overviewYear);
+ const root=document.createElement('div');root.innerHTML=html;
+ const target=[...root.querySelectorAll('.stat-card')].find(x=>['Недостачи по пересчётам','Сумма недостач'].includes(x.querySelector('.stat-label')?.textContent));
+ if(target){
+  const grid=target.closest('.grid');target.remove();grid.classList.remove('grid-4');grid.classList.add('grid-3','ws-overview-primary');
+  const years=[...new Set([new Date().getFullYear(),state.overviewYear,...(d?.years||[])])].sort((a,b)=>b-a);
+  grid.insertAdjacentHTML('afterend',`<section class="card ws-overview-strip section-gap"><div class="card-title-row"><h3 class="card-title">Списания по инвентаризациям</h3><div class="field"><label>Год инвентаризации</label><select data-ws-overview-year>${years.map(y=>option(y,y,state.overviewYear)).join('')}</select></div></div>${error?`<p role="alert">${esc(error)}</p>`:d?`<div class="ws-overview-amounts">${[['Недостача · первоначальная стоимость',d.shortage,'cost'],['Недостача · остаточная стоимость',d.shortage,'residual'],['К возмещению',d.metrics,'reimbursable'],['Фактически возмещено',d.metrics,'reimbursed']].map(([label,m,k])=>`<button class="link ws-overview-amount" data-ws-overview><small>${esc(label)}</small><strong class="${k==='reimbursed'?'ws-paid':''}">${d.hasData?metricCell(m,k):'Нет данных'}</strong></button>`).join('')}</div><p class="small muted">По инвентаризациям ${state.overviewYear} года, включая поздние возвраты. ${d.reviewRows?`<button class="link" data-ws-review>${d.reviewRows} позиций требует сверки</button>`:''}</p>`:'<p>Загружаем данные…</p>'}</section>`);
+ }
+ return root.innerHTML;
+};
  function cellInput(k,v,index){
   if(['decision','comment'].includes(k))return `<textarea data-ws-row="${index}" data-ws-field="${k}" maxlength="4000">${esc(v??'')}</textarea>`;
   return `<input data-ws-row="${index}" data-ws-field="${k}" value="${attr(v??'')}" ${Object.keys(METRICS).includes(k)?'inputmode="decimal"':''} maxlength="${['decision','comment'].includes(k)?4000:500}" ${['decisionType','toolType','quantity','cost'].includes(k)?'required':''}>`;
@@ -150,7 +150,7 @@
  }
  function renderEditor(){
   const e=state.editor,site=e.header.siteId;
-  openModal(`<form id="ws-editor"><div class="notice">Сохранение создаёт ведомость списаний. Первичная инвентаризация, опись и пересчёт не создаются.</div><fieldset ${e.statementId&&!e.periodChoice?'disabled':''}><div class="form-grid"><div class="field"><label>Объект *</label><select id="ws-site" required ${e.siteLocked||e.statementId?'disabled':''}>${option('','Выберите объект',site)}${db.sites.map(s=>option(s.id,s.name,site)).join('')}</select></div><div class="field"><label>Дата инвентаризации / акта *</label><input ${e.statementId?'disabled':''} type="date" id="ws-date" value="${attr(e.header.date||'')}" required></div><div class="field"><label>Акт *</label><input ${e.statementId?'disabled':''} id="ws-document" value="${attr(e.header.document||'')}" maxlength="500" required></div><div class="field"><label>Отчётный квартал *</label><input id="ws-period" value="${attr(e.header.reportPeriod||'')}" pattern="[0-9]{4}-Q[1-4]" required><small>${e.periodChoice?'В действующих строках разные отчётные кварталы. Выберите период новой позиции явно.':'Можно изменить предложенный квартал. Дата акта сохранится.'}</small></div></div></fieldset><div id="ws-editor-rows">${editorRows()}</div><div id="ws-editor-totals" class="notice section-gap"></div><div id="wo-feedback" role="alert"></div><div id="ws-conflict"></div></form>`,e.statementId?'Позиции ведомости списаний':'Новая ведомость списаний','Исходные версии и история сохраняются',true,`${btn('Отмена','cancel-edit')}${!e.recordId?btn('Добавить строку','more-edit-row'):''}${btn(e.frozen?'Повторить ту же отправку':'Сохранить ведомость','save-editor','',true)}`);
+  openModal(`<form id="ws-editor"><div class="notice">${e.recordId?'Изменить строку':e.statementId?'Добавить строку в ведомость':'Создать ведомость'}. Первичная инвентаризация, опись и пересчёт не создаются.</div><fieldset ${e.statementId&&!e.periodChoice?'disabled':''}><div class="form-grid"><div class="field"><label>Объект *</label><select id="ws-site" required ${e.siteLocked||e.statementId?'disabled':''}>${option('','Выберите объект',site)}${db.sites.map(s=>option(s.id,s.name,site)).join('')}</select></div><div class="field"><label>Дата инвентаризации / акта *</label><input ${e.statementId?'disabled':''} type="date" id="ws-date" value="${attr(e.header.date||'')}" required></div><div class="field"><label>Акт *</label><input ${e.statementId?'disabled':''} id="ws-document" value="${attr(e.header.document||'')}" maxlength="500" required></div><div class="field"><label>Отчётный квартал *</label><input id="ws-period" value="${attr(e.header.reportPeriod||'')}" pattern="[0-9]{4}-Q[1-4]" required><small>${e.periodChoice?'В действующих строках разные отчётные кварталы. Выберите период новой позиции явно.':'Можно изменить предложенный квартал. Дата акта сохранится.'}</small></div></div></fieldset><div id="ws-editor-rows">${editorRows()}</div><div id="ws-editor-totals" class="notice section-gap"></div><div id="wo-feedback" role="alert"></div><div id="ws-conflict"></div></form>`,e.recordId?'Изменить строку':e.statementId?'Добавить строку в ведомость':'Создать ведомость','Исходные версии и история сохраняются',true,`${btn('Отмена','cancel-edit')}${!e.recordId?btn('Добавить строку','more-edit-row'):''}${btn(e.frozen?'Повторить ту же отправку':'Сохранить ведомость','save-editor','',true)}`);
   updateEditorTotals();
  }
  function captureEditor(){
@@ -298,7 +298,7 @@
   link.href=href;link.download=r.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/)?.[1]||'instrakt-writeoff.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
  }
  function openStatement(w,id){w.scroll=scrollY;w.selected=id;w.detailPage=1;w.matchesOnly=false;reload();scrollTo(0,0)}
- document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('tr[data-ws-open]')){openStatement(current(),e.target.dataset.wsOpen)}});
+ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('article[data-ws-open]')){openStatement(current(),e.target.dataset.wsOpen)}});
  document.addEventListener('submit',e=>{if(e.target.id==='ws-editor'||e.target.id==='ws-filters'){e.preventDefault();if(e.target.id==='ws-editor')saveEditor().catch(x=>toast(x.message,true));else{const w=current();for(const el of e.target.querySelectorAll('[data-ws-filter]'))w.filters[el.dataset.wsFilter]=el.value;w.page=1;reload()}}});
  document.addEventListener('input',e=>{
   if(!state.editor||!e.target.closest('#ws-editor'))return;
@@ -323,6 +323,7 @@
  document.addEventListener('click',e=>{
   if(!allowed())return;const w=current(),target=e.target.closest('[data-wo-action],[data-ws-open],[data-ws-tab],[data-ws-group],[data-ws-other],[data-ws-overview],[data-ws-review]');
   if(!target)return;
+  if(e.target.closest('[data-ws-no-open]')&&!target.dataset.woAction)return;
   if(target.dataset.wsOther!=null){state.other=target.dataset.wsOther==='1';render();return}
   if(target.dataset.wsTab){w.tab=target.dataset.wsTab;render();return}
   if(target.dataset.wsGroup){w.group=target.dataset.wsGroup;render();return}
@@ -340,6 +341,7 @@
   if(action==='drop-edit-row'){captureEditor();state.editor.rows.splice(Number(target.dataset.wsIndex),1);renderEditor();return}
   if(action==='back'){w.selected=null;w.restoreScroll=true;reload();return}
   if(action==='review-rows'){w.filters.recovery='review';w.matchesOnly=true;w.detailPage=1;reload();return}
+  if(action==='toggle-row'){w.openRows=w.openRows||new Set();if(w.openRows.has(target.dataset.wsId))w.openRows.delete(target.dataset.wsId);else w.openRows.add(target.dataset.wsId);render();return}
   if(action==='clear'){w.filters={};w.page=1;reload();return}
   if(action==='reload'){reload();return}
   if(action==='page'){w.page+=Number(target.dataset.wsStep);reload();return}
