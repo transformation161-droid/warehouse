@@ -128,8 +128,9 @@ def create_app(path=None, origin=None, secure=None):
         if actor['role']=='viewer' and not getattr(db,'viewer_read_capable',True):
             fail('Для просмотра требуется явное обновление функций чтения на новой PostgreSQL-копии',403)
         if release_policy:release_policy.routes(request.url.path,request.method)
-        if os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')=='on' and request.url.path.startswith('/api/decision-imports') and actor['role']!='manager':
-            fail('Импорт списаний доступен только руководителю',403)
+        if os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')=='on' and request.url.path.startswith('/api/decision-imports'):
+            from .statement_access import require_edit
+            require_edit(db,actor)
         expected=[request.headers.get('X-KSU-Expected-User')]
         if request.url.path.startswith('/api/media/'):expected.append(request.query_params.get('expectedUser'))
         if any(value and value!=actor['id'] for value in expected):
@@ -676,6 +677,8 @@ def create_app(path=None, origin=None, secure=None):
     install_writeoff_analytics(app,db,auth)
     from .writeoff_release import install as install_writeoff_release
     install_writeoff_release(app,db,auth)
+    from .statement_lifecycle import install as install_lifecycle
+    install_lifecycle(app,db,auth)
     from .writeoff_statements import install as install_statements
     install_statements(app,db,auth)
     from .statement_import import install as install_statement_import

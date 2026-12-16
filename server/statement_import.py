@@ -57,6 +57,8 @@ def calculate(con, stage, meta, choices):
                 source_aliases.setdefault((by_id[target]['statementId'],claim['sourceId']),set()).add(target)
     incoming = [(n,s,json.loads(encoded)) for n,s,encoded in stage.execute('select number,site_id,data from rows order by number')]
     repetitions = Counter((statement_key(s,r.get('date'),r.get('document')),core(r)) for _,s,r in incoming)
+    from .statement_lifecycle import operations,tombstone_match
+    deleted_operations=operations(con)
     used = set();plan = [];revisions = {}
     for number,site,row in incoming:
         key = statement_key(site,row.get('date'),row.get('document'))
@@ -97,6 +99,8 @@ def calculate(con, stage, meta, choices):
                     old = same[0];kind = 'unchanged';action = 'keep'
                 elif same or possible or (not row.get('sourceId') and prior):
                     kind = 'ambiguous';action = 'unresolved';message = 'Укажите связь с прежней/ручной позицией или подтвердите самостоятельное добавление'
+        if not old and tombstone_match(con,site,row,deleted_operations):
+            kind='deleted';action='unresolved';message='Ранее удалено: только владелец может восстановить данные из истории'
         if old:
             if old['id'] in used:
                 kind = 'ambiguous';action = 'unresolved';message = 'Одна прежняя позиция сопоставлена нескольким исходным строкам'
@@ -121,8 +125,8 @@ def prepare(folder,db):
     if meta['status'] not in ('ready','checking') or meta.get('rejected'):
         return
     actor = actor_for(db,meta['actor'])
-    if actor['role'] != 'manager':
-        raise HTTPException(403,'Импорт и финансовые изменения доступны только руководителю')
+    from .statement_access import require_edit
+    require_edit(db,actor)
     with closing(sqlite3.connect(Path(folder)/'rows.sqlite3')) as stage, db.connect(actor) as con:
         plan = calculate(con,stage,meta,meta.get('statementChoices',{}))
     meta['statementPlan'] = {k:v for k,v in plan.items() if k != 'rows'}
@@ -219,8 +223,9 @@ def install(app,db,jobs,auth):
     def get(ident,request):
         actor = auth(request,True)
         from .writeoff_release import enabled
-        if not enabled() or actor['role'] != 'manager':
-            raise HTTPException(403,'Сверка доступна только руководителю')
+        if not enabled():raise HTTPException(403,'Раздел недоступен')
+        from .statement_access import require_edit
+        require_edit(db,actor)
         folder,meta = jobs.get(ident,actor)
         return actor,folder,meta
 
@@ -246,8 +251,10 @@ def install(app,db,jobs,auth):
     def comparison(ident:str,request:Request,page:int=1,limit:int=50):
         actor = auth(request)
         from .writeoff_release import enabled
-        if not enabled() or actor['role'] != 'manager' or page < 1 or not 1 <= limit <= 100:
+        if not enabled() or actor['role'] not in ('manager','inspector') or page < 1 or not 1 <= limit <= 100:
             raise HTTPException(403,'Сверка доступна только руководителю')
+        from .statement_access import require_edit
+        require_edit(db,actor)
         folder,meta = jobs.get(ident,actor)
         with closing(sqlite3.connect(folder/'rows.sqlite3')) as con:
             items = []

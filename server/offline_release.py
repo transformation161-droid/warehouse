@@ -50,11 +50,11 @@ class Policy:
                    r'/api/decisions(?:/(?:'+ident+r'|totals|export\.csv))?',
                    r'/api/decision-documents(?:/'+document+r'/versions)?',
                    r'/api/writeoff-analytics(?:/import-options|/export/(?:rows|summary)\.(?:csv|xlsx))?',
-                   r'/api/writeoff-statements(?:/export\.(?:csv|xlsx)|/'+document+r'(?:/history|/export\.(?:csv|xlsx))?)?',
+                   r'/api/writeoff-statements(?:/(?:capabilities|deleted)|/export\.(?:csv|xlsx)|/'+document+r'(?:/history|/export\.(?:csv|xlsx))?)?',
                    r'/api/writeoff-statements-overview')
             writes=(r'/api/decision-imports(?:/'+ident+r'/(?:preview|commit|version-preview|version-confirm|statement-compare|statement-confirm))?',
                     r'/api/writeoff-analytics/documents/'+document+r'/inventory-date',
-                    r'/api/writeoff-statements(?:/'+document+r')?')
+                    r'/api/writeoff-statements(?:/'+document+r'(?:/remove)?|/deleted/'+document+r'/restore)?')
             allowed=reads if method=='GET' else writes if method=='POST' else (r'/api/decision-imports/'+ident,) if method=='DELETE' else ()
             if not any(re.fullmatch(pattern,path) for pattern in allowed):fail('Метод аналитики не включён',404)
 

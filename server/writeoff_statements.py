@@ -83,8 +83,8 @@ def lock(db, con):
 
 def authorized(db, con, actor, site):
     actual = con.execute('select role,active from users where id=?', (actor['id'],)).fetchone()
-    if not actual or not actual['active'] or actual['role'] != 'manager':
-        raise HTTPException(403, 'Финансовые изменения доступны только руководителю')
+    from .statement_access import require_edit
+    require_edit(db,actor,con)
     row = con.execute("select data from records where collection='sites' and id=?", (site,)).fetchone()
     if not row or not accessible(con, actor, site):
         raise HTTPException(404, 'Объект не найден или недоступен')
@@ -222,7 +222,7 @@ def write_version(con, actor, document, signature, operation, reason, changes):
     ident = digest([operation, document])
     summary = {'kind':'statement-edit', 'statementId':changes[0]['statementId'], 'reason':reason,
                'statementIds':sorted({c['statementId'] for c in changes}),
-               'changes':[{'statementId':c['statementId'],'before':c.get('before'), 'after':c['data'], 'source':c['source']} for c in changes]}
+               'changes':[{'oldId':c.get('oldId'),'newId':c['id'],'statementId':c['statementId'],'before':c.get('before'), 'after':c['data'], 'source':c['source']} for c in changes]}
     con.execute('insert into decision_versions values(?,?,?,?,?,?,?,?,?,?,?,?)',
                 (ident, document, old['number']+1, old['id'], old['site_id'], actor['id'], stamp,
                  'partial', reason, signature, canonical(summary), ident))
@@ -267,6 +267,9 @@ def write(db, actor, body, ident=None):
                 seen.add(old_id)
             before = by_id.get(old_id)
             data = normalize_manual(values, header, name, before)
+            if not before:
+                from .statement_lifecycle import tombstone_match
+                if tombstone_match(con,header['siteId'],data):raise HTTPException(409,'Ранее удалено. Восстановление доступно только владельцу')
             data['_lineage'] = (before or {}).get('_lineage') or old_id or uuid4().hex
             normalized.append({'id':uuid4().hex, 'oldId':old_id, 'before':source_fields(before) if before else None,
                                'data':data, 'statementId':key, 'source':'Вручную',
@@ -382,8 +385,10 @@ def install(app, db, auth):
         from .writeoff_release import enabled
         if not enabled():
             raise HTTPException(404, 'Раздел аналитики списаний пока не включён')
-        if user['role'] not in ('manager','inspector') or write and user['role'] != 'manager':
-            raise HTTPException(403, 'Финансовые изменения доступны только руководителю')
+        if user['role'] not in ('manager','inspector'):raise HTTPException(403,'Раздел недоступен')
+        if write:
+            from .statement_access import require_edit
+            require_edit(db,user)
         return user
 
     @app.get('/api/writeoff-statements')
@@ -410,16 +415,18 @@ def install(app, db, auth):
 
     @app.get('/api/writeoff-statements/{ident}/history')
     def history(ident:str, request:Request):
-        user = actor(request);items = detail(db,user,ident,Query(limit=1))
+        user=actor(request)
+        from .statement_lifecycle import historical_rows,list_deleted
         with db.connect(user) as con:
-            documents = {r['documentId'] for r in rows_for(db,user,items['siteId']) if r['statementId'] == ident}
-            versions = []
+            documents={r['document_id'] for r in historical_rows(con) if r['statementId']==ident}
+            if not documents:raise HTTPException(404,'Ведомость не найдена')
+            versions=[]
             for doc in sorted(documents):
                 for v in con.execute('select * from decision_versions where document_id=? order by number desc',(doc,)):
-                    data = dict(v);summary = json.loads(data.pop('summary_json'))
-                    if ident in summary.get('statementIds',[]) or summary.get('statementId') in (None, ident):
-                        data['summary'] = summary;versions.append(data)
-        return {'rows':versions}
+                    data=dict(v);summary=json.loads(data.pop('summary_json'))
+                    if ident in summary.get('statementIds',[]) or summary.get('statementId') in (None,ident):
+                        data['summary']=summary;versions.append(data)
+        return {'rows':versions,'deleted':list_deleted(db,user,ident=ident)['rows']}
 
     @app.get('/api/writeoff-statements/{ident}')
     def get_statement(ident:str, request:Request):
