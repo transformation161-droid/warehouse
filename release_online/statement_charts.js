@@ -29,10 +29,24 @@
   const accessible=`<div class="ws-sr-only"><table role="table"><caption>${esc(labels[key])} · ${year}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th>${esc(s.label)}</th>${s[key].map((v,q)=>`<td>${esc(fmt(v,key)+(v!=null&&s.partial?.[key]?.[q]?' · неполные данные':''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   return `<section class="card ws-chart" data-ws-chart="${key}"><h3>${esc(labels[key])}</h3>${svg}${accessible}</section>`;
  }
+ function layout(data,group){
+ const all=data.groups[group]?.series||[],buckets=new Map();
+ all.forEach((s,index)=>{const c=color(group,s.label);if(!buckets.has(c))buckets.set(c,{color:c,rows:[],index:0});buckets.get(c).rows.push({series:s,position:index})});
+ const rgb=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
+ const distinct=(a,b)=>Math.hypot(...rgb(a).map((v,i)=>v-rgb(b)[i]))>=100;
+ const result=[];
+ while(true){
+  const available=[...buckets.values()].filter(b=>b.index<b.rows.length).sort((a,b)=>a.rows[a.index].position-b.rows[b.index].position);
+  if(!available.length)break;const page=[],used=[];
+  for(const bucket of available)if(page.length<3&&used.every(c=>distinct(c,bucket.color))){page.push(bucket.rows[bucket.index++].series);used.push(bucket.color)}
+  result.push(page);
+ }
+ return result;
+}
  function render(data,{group='sites',showValues=true,page=0}={}){
   const all=data.groups[group]?.series||[];all.forEach(s=>color(group,s.label));
-  const series=all.slice(page*3,page*3+3),quarters=['I','II','III','IV'];
+  const series=layout(data,group)[page]||[],quarters=['I','II','III','IV'];
   return `<h3 class="ws-graph-year">Отчётный год ${data.year}</h3><div class="ws-legend">${series.map((s,i)=>`<span><i style="background:${color(group,s.label)}"></i>${['●','■','▲'][i]} ${esc(s.label)}</span>`).join('')}</div><div class="ws-chart-grid">${['residual','quantity','cost','delta'].map(k=>chart(series,k,k==='delta'?['II − I','III − II','IV − III','IV − I']:quarters,group,showValues,data.year)).join('')}</div>`;
  }
- window.WriteoffStatementCharts={render};
+ window.WriteoffStatementCharts={render,layout};
 })();
