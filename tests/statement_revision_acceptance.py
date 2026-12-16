@@ -217,7 +217,7 @@ def run(output):
      expect(page.locator('[data-wo-action=confirm-lifecycle]')).to_be_visible()
      page.locator('[data-wo-action=cancel-lifecycle]').click()
      assert detail(keys[-1])['totalRows']==6
-     page.locator('.ws-position-wrap .ws-menu summary').first.click();page.screenshot(path=str(out/'03-statement-owner.png'))
+     page.locator('.ws-position-wrap .ws-menu summary').first.click();fit();page.screenshot(path=str(out/'03-statement-owner.png'))
      page.locator('[data-wo-action=back]').click();page.locator('[data-ws-tab=graphs]').click()
      expect(page.locator('[data-ws-chart]')).to_have_count(4,timeout=20000)
      expect(page.locator('[data-ws-period]')).to_have_count(16);expect(page.locator('.ws-sr-only')).to_have_count(4)

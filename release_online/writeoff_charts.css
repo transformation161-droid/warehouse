@@ -52,3 +52,5 @@
 @media(max-width:760px){.ws-overview-strip .card-title-row{align-items:flex-start;flex-wrap:wrap}.ws-graph-toolbar .tab-line{flex-wrap:wrap;width:100%;overflow:visible}}
 
 @media(min-width:761px) and (max-width:1100px){.ws-chart-grid{grid-template-columns:1fr}}
+
+.ws-position-table .ws-menu,.ws-position-table .ws-menu[open]{min-width:0;max-width:100%}.ws-position-table .ws-menu>summary{white-space:normal}
