@@ -231,6 +231,8 @@ def run(output):
      page.locator('[data-ws-values]').check();fit();page.screenshot(path=str(out/'04-graphs.png'),full_page=True)
      page.locator('[data-ws-group=reasons]').click();expect(page.locator('[data-ws-chart]')).to_have_count(4);fit()
      page.set_viewport_size({'width':390,'height':844});page.wait_for_function("()=>document.querySelector('.sidebar').getBoundingClientRect().right<=1")
+     page.wait_for_function("()=>{const charts=Array.from(document.querySelectorAll('[data-ws-chart] svg'));return charts.length===4&&charts.every(s=>s.viewBox.baseVal.width===340)}")
+     assert page.evaluate("()=>Array.from(document.querySelectorAll('[data-ws-chart] svg')).every(s=>s.getBoundingClientRect().width/s.viewBox.baseVal.width>=.8)")
      fit();page.locator('[data-ws-tab=register]').click();expect(page.locator('.ws-ledger-row')).not_to_have_count(0);fit()
      page.locator('button[data-ws-open="'+keys[-1]+'"]').click();expect(page.locator('.ws-position-cards')).to_be_visible();fit()
      page.locator('.ws-position-cards article').first.locator('details').last.locator('summary').click()

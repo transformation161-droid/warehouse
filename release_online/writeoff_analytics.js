@@ -328,6 +328,8 @@ async function historyDialog(id){
   link.href=href;link.download=r.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/)?.[1]||'instrakt-writeoff.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
  }
  function openStatement(w,id){w.scroll=scrollY;w.selected=id;w.detailPage=1;w.matchesOnly=false;reload();scrollTo(0,0)}
+ let narrowCharts=innerWidth<760;
+ window.addEventListener('resize',()=>{const narrow=innerWidth<760;if(narrow===narrowCharts)return;narrowCharts=narrow;if(allowed()&&!ui.modal&&['reports','sites'].includes(ui.page)&&current().tab==='graphs')render()});
  document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('article[data-ws-open]')){openStatement(current(),e.target.dataset.wsOpen)}});
  document.addEventListener('submit',e=>{if(e.target.id==='ws-editor'||e.target.id==='ws-filters'){e.preventDefault();if(e.target.id==='ws-editor')saveEditor().catch(x=>toast(x.message,true));else{const w=current();for(const el of e.target.querySelectorAll('[data-ws-filter]'))w.filters[el.dataset.wsFilter]=el.value;w.page=1;reload()}}});
  document.addEventListener('input',e=>{

@@ -7,7 +7,7 @@
  function color(group,label){const map=colors[group];if(!map.has(label))map.set(label,palette[map.size%palette.length]);return map.get(label)}
  function marker(x,y,index,c){if(index===1)return `<rect x="${x-4}" y="${y-4}" width="8" height="8" fill="${c}"/>`;if(index===2)return `<path d="M${x},${y-5}l5,9h-10z" fill="${c}"/>`;return `<circle cx="${x}" cy="${y}" r="4" fill="${c}"/>`}
  function chart(series,key,xlabels,group,show,year){
-  const width=520,height=300,left=62,right=12,top=75,bottom=43,ph=height-top-bottom,part=(width-left-right)/4;
+  const width=typeof window.innerWidth==='number'&&window.innerWidth<760?340:520,height=300,left=62,right=12,top=75,bottom=43,ph=height-top-bottom,part=(width-left-right)/4;
   const nums=series.flatMap(s=>s[key]).filter(v=>v!=null).map(Number),lo=Math.min(0,...nums),max=Math.max(0,...nums),hi=max===lo?lo+1:max,span=hi-lo;
   const y=v=>top+(hi-Number(v))/span*ph,zero=y(0);
   let svg=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(labels[key])}">`;

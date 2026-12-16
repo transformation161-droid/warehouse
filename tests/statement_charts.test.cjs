@@ -33,3 +33,5 @@ for(const group of filtered){
 const hidden=api.render(data,{group:'tools',page:0,showValues:false});
 assert(!hidden.includes('class="ws-svg-value"'));assert.equal((hidden.match(/class="ws-sr-only"/g)||[]).length,4);
 console.log('PASS: all categories once; stable contrasting visible series; four periods; labels and screen-reader data');
+
+context.window.innerWidth=390;assert(api.render(data,{group:'tools'}).includes('viewBox="0 0 340 300"'));
