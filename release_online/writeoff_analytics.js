@@ -49,7 +49,7 @@
   }
   return {data:state.cache.get(key),error:state.errors.get(key)};
  }
- function dataset(w){return cached(w.selected?`/api/writeoff-statements/${w.selected}?${params(w,true)}`:`/api/writeoff-statements?${params(w)}`)}
+ function dataset(w){return cached(!w.selected&&w.tab==='deleted'?'/api/writeoff-statements/deleted?site='+encodeURIComponent(w.site):w.selected?`/api/writeoff-statements/${w.selected}?${params(w,true)}`:`/api/writeoff-statements?${params(w)}`)}
  function reload(){state.cache.clear();state.errors.clear();render()}
  async function changed(){db=await request('/api/state');state.cache.clear();state.errors.clear();render()}
  function selectFilter(w,k,label,items){
@@ -64,7 +64,7 @@
   <div class="field"><label>Поиск по акту</label><input type="search" data-ws-filter="act" value="${attr(w.filters.act||'')}" placeholder="Номер или обозначение акта"></div>
   ${btn('Сбросить','clear')}</div><details><summary>Дополнительные фильтры</summary><div class="filterbar section-gap">
   ${['start','end'].map((k,i)=>`<div class="field"><label>Дата инвентаризации ${i?'по':'с'}</label><input type="date" data-ws-filter="${k}" value="${attr(w.filters[k]||'')}"></div>`).join('')}
-  ${[['toolType','Тип инструмента'],['reason','Причина списания'],['responsible','МОЛ'],['investigation','Статус расследования'],['decisionType','Тип решения'],['caseCategory','Категория случая']].map(([k,l])=>selectFilter(w,k,l,(d?.facets[k]||[]).map(x=>[x,x]))).join('')}
+  ${[['toolType','Тип инструмента'],['reason','Причина списания'],['responsible','МОЛ'],['investigation','Статус расследования'],['decisionType','Тип решения'],['caseCategory','Категория случая']].map(([k,l])=>selectFilter(w,k,l,(d?.facets?.[k]||[]).map(x=>[x,x]))).join('')}
   ${selectFilter(w,'metricField','Поле для отбора',Object.entries(METRICS))}${selectFilter(w,'coverage','Заполнение поля',[['all','Любое'],['known','Заполнено'],['missing','Не заполнено'],['fractional','Дробное количество']])}
   ${selectFilter(w,'recovery','Возмещение',[['review','Требует сверки'],['paid','Факт заполнен'],['missing','Факт не заполнен']])}
   <div class="field"><label>Поиск по позициям</label><input type="search" data-ws-filter="q" value="${attr(w.filters.q||'')}"></div></div></details>
@@ -79,9 +79,11 @@ function registry(w,d){
  if(!d.total)return `<section class="card section-gap" id="ws-register"><h3>Реестр списаний по инвентаризациям</h3>${empty('Нет ведомостей для выбранного отбора')}</section>`;
  return `<section class="card section-gap" id="ws-register"><h3 class="card-title">Реестр списаний по инвентаризациям</h3><p class="card-subtitle">${d.statementCount} ведомостей · ${esc(d.registerScope)}</p><div class="ws-register-rows">${d.rows.map(r=>`<article class="ws-ledger-row" tabindex="0" data-ws-open="${r.id}"><div class="ws-reg-head"><div><strong>${esc(fmtDate(r.date))}</strong><small>${r.reportPeriods.map(esc).join(', ')||'—'}${r.periodMismatch?' · отличается от даты акта':''}</small></div><div>${w.site?'':`<div class="ws-reg-site">${esc(r.siteName)}</div>`}<button class="link" data-ws-open="${r.id}">${esc(r.document)}</button><small>${r.matchingRows} совпало / ${r.rowCount} позиций${r.reviewRows?` · ${r.reviewRows} требует сверки`:''}</small></div>${isOwner()?`<details class="ws-menu" data-ws-no-open><summary>Действия</summary><div>${btn('Удалить ведомость','remove-statement',`data-ws-statement="${r.id}"`)}</div></details>`:''}</div><div class="ws-register-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div data-ws-total="${k}"><small>${esc(l)}</small><strong>${metricCell(r.metrics,k)}</strong></div>`).join('')}</div></article>`).join('')}</div>${paging(d.page,d.limit,d.total)}</section>`;
 }
- function graphView(w,d){
-  return `<section class="section-gap" id="ws-graphs"><div class="filterbar"><div class="tab-line">${[['sites','Динамика стоимости и количества'],['tools','Динамика по типам инструмента'],['reasons','Динамика по причинам списания']].map(([k,l])=>`<button class="${w.group===k?'active':''}" data-ws-group="${k}">${esc(l)}</button>`).join('')}</div><div class="field"><label>Год графиков</label><select data-ws-filter="graphYear">${[...new Set([...d.reportYears,d.graphYear])].sort().map(y=>option(y,y,d.graphYear)).join('')}</select></div><label class="small"><input type="checkbox" data-ws-values${w.showValues?' checked':''}> Показывать значения</label></div><p class="notice">${esc(d.graphScope)}. Выгрузка реестра содержит полные ведомости; выгрузка ведомости учитывает переключатель совпадений.</p>${w.filters.reportPeriod?'<p class="notice">Выбран один квартал. Для сравнений II−I, III−II, IV−III и IV−I сбросьте квартал и откройте весь год.</p>':''}${window.WriteoffStatementCharts.render(d.graphs,{group:w.group,showValues:w.showValues})}</section>`;
- }
+function graphView(w,d){
+ const count=d.graphs.groups[w.group]?.series.length||0,pages=Math.max(1,Math.ceil(count/3));w.seriesPage=Math.min(w.seriesPage||0,pages-1);
+ return `<section class="section-gap" id="ws-graphs"><div class="ws-graph-toolbar"><div class="tab-line">${[['sites','Стоимость и количество'],['tools','Типы инструмента'],['reasons','Причины списания']].map(([k,l])=>`<button class="${w.group===k?'active':''}" data-ws-group="${k}">${esc(l)}</button>`).join('')}</div><div class="field"><label>Отчётный год</label><select data-ws-filter="graphYear">${[...new Set([...d.reportYears,d.graphYear])].sort().map(y=>option(y,y,d.graphYear)).join('')}</select></div><label class="small"><input type="checkbox" data-ws-values${w.showValues?' checked':''}> Показывать значения</label></div><div class="ws-series-paging">${btn('Предыдущие серии','series-page',`data-ws-step="-1"${!w.seriesPage?' disabled':''}`)}<span>Серии ${Math.min(w.seriesPage*3+1,count)}–${Math.min((w.seriesPage+1)*3,count)} из ${count} · группа ${w.seriesPage+1} из ${pages}</span>${btn('Следующие серии','series-page',`data-ws-step="1"${w.seriesPage+1>=pages?' disabled':''}`)}</div><p class="small muted">— нет данных · 0 подтверждён данными · * неполные данные. ${esc(d.graphScope)}.</p><details class="small"><summary>Правила расчёта и выгрузки</summary><p>Сначала квартальные суммы, затем разницы. Итог года — IV − I. Для разницы нужны оба периода. Выгрузка реестра содержит полные ведомости; выгрузка ведомости учитывает переключатель совпадений. Листание серий сохраняет полный год и не меняет итог.</p>${w.filters.reportPeriod?'<p>Выбран один квартал. Для сравнения откройте весь год.</p>':''}</details>${window.WriteoffStatementCharts.render(d.graphs,{group:w.group,showValues:w.showValues,page:w.seriesPage})}</section>`;
+}
+
 function detailView(w,d){
  const text=(v,k)=>['decision','comment'].includes(k)?window.WriteoffStatement.text(v):esc(v??'—');
  const extra=r=>`<dl class="ws-details-grid">${Object.entries(FIELDS).map(([k,l])=>`<div data-ws-source-field="${k}"><dt>${esc(l)}</dt><dd class="ws-long-text">${text(r[k],k)}</dd></div>`).join('')}<div><dt>Источник / автор / время</dt><dd>${esc(r.origin)} · ${esc(r.authorId||'')} · ${esc(r.recordedAt||'')}</dd></div></dl>`;
@@ -96,7 +98,7 @@ function detailView(w,d){
   if(w.selected)return d?detailView(w,d):heading('Ведомость списаний','',btn('Назад к реестру','back'))+`<section class="card${error?' notice warn':''}">${error?esc(error):'Открываем ведомость…'}</section>`;
   const top=heading(site?'Списания по инвентаризациям объекта':'Аналитика списаний','Одна ведомость — один объект, дата акта и обозначение документа',`${manager()?btn('Создать ведомость','create','',true)+btn('Загрузить отчёт XLSX','import'):''}${btn('Реестр XLSX','export-register','data-ws-ext="xlsx"')}${btn('CSV','export-register','data-ws-ext="csv"')}`);
   if(d&&w.restoreScroll){w.restoreScroll=false;requestAnimationFrame(()=>scrollTo(0,w.scroll))}
-  return `${top}<div data-wo-panel>${filters(w,d)}<div class="tab-line"><button data-ws-tab="register" class="${w.tab==='register'?'active':''}">Реестр списаний по инвентаризациям</button><button data-ws-tab="graphs" class="${w.tab==='graphs'?'active':''}">Графики</button></div>${error?`<p class="notice warn">${esc(error)} ${btn('Повторить','reload')}</p>`:!d?'<section class="card section-gap">Загружаем реестр…</section>':w.tab==='register'?registry(w,d):graphView(w,d)}</div>`;
+  return `${top}<div data-wo-panel>${w.tab==='deleted'?'':filters(w,d)}<div class="tab-line"><button data-ws-tab="register" class="${w.tab==='register'?'active':''}">Реестр списаний по инвентаризациям</button><button data-ws-tab="graphs" class="${w.tab==='graphs'?'active':''}">Графики</button>${isOwner()?`<button data-ws-tab="deleted" class="${w.tab==='deleted'?'active':''}">Удалённые</button>`:''}</div>${error?`<p class="notice warn">${esc(error)} ${btn('Повторить','reload')}</p>`:!d?'<section class="card section-gap">Загружаем реестр…</section>':w.tab==='register'?registry(w,d):w.tab==='deleted'?deletedView(w,d):graphView(w,d)}</div>`;
  }
  const baseHeader=header;
  header=function(){const html=baseHeader();return allowed()?html.replace(/<button class="nav-item[^"]*" data-nav="inventory">[\s\S]*?<\/button>/,''):html};
@@ -280,7 +282,7 @@ function detailView(w,d){
  async function comparisonDialog(page=1){
   const j=state.job,c=await request(`/api/decision-imports/${j.id}/statement-comparison?page=${page}&limit=50`);state.comparisonPage=page;
   const counts=c.plan.counts;state.comparisonDirty=false;
-  openModal(`<div class="notice">Новых ${counts.added||0}; изменённых ${counts.changed||0}; совпавших ${counts.unchanged||0}; неоднозначных ${counts.ambiguous||0}. Незагруженные и ручные позиции не удаляются. Изменённые вручную по умолчанию сохраняются.</div><div class="table-wrap"><table class="table"><thead><tr><th>Строка / акт</th><th>Было → стало</th><th>Действие</th></tr></thead><tbody>${c.rows.map(r=>`<tr><td>${r.row} · ${esc(r.after.document)}<br>${esc(r.after.date)}<br>${esc(r.after.toolType)}</td><td>${esc(r.kind)}${r.fields?.length?'<br>'+r.fields.map(f=>esc(FIELDS[f]||f)).join(', '):''}<div class="ws-long-text">${r.fields?.map(f=>`${esc(FIELDS[f]||f)}: ${esc(r.before?.[f]??'—')} → ${esc(r.after[f]??'—')}`).join('<br>')||''}</div></td><td>${['changed','ambiguous'].includes(r.kind)?`<select data-ws-choice="${r.row}">${option('','Выберите действие','')}${r.candidates.map(p=>option('keep:'+p.id,'Сохранить: '+p.toolType+' · '+p.sourceId,r.action==='keep'?'keep:'+r.oldId:'')).join('')}${r.candidates.map(p=>option('replace:'+p.id,'Заменить: '+p.toolType+' · '+p.sourceId,r.action==='replace'?'replace:'+r.oldId:'')).join('')}${option('add:','Добавить самостоятельной строкой',r.action==='add'?'add:':'')}</select>`:esc(r.kind==='unchanged'?'Сохранить действующую строку':'Добавить')}</td></tr>`).join('')}</tbody></table></div><div id="wo-feedback"></div>`,'Сверка ведомостей списаний','Объект, исходная дата и акт определяют ведомость; соседние акты сохраняются',true,`${btn('Назад','import-back')}${paging(c.page,c.limit,c.total,'comparison-page')}${btn('Применить выбранные соответствия','apply-matches')}${c.plan.ready?btn('Подтвердить актуальную сверку','confirm-statements','',true):''}`);
+  openModal(`<div class="notice">Новых ${counts.added||0}; изменённых ${counts.changed||0}; совпавших ${counts.unchanged||0}; неоднозначных ${counts.ambiguous||0}. Незагруженные и ручные позиции не удаляются. Изменённые вручную по умолчанию сохраняются.</div><div class="table-wrap"><table class="table"><thead><tr><th>Строка / акт</th><th>Было → стало</th><th>Действие</th></tr></thead><tbody>${c.rows.map(r=>`<tr><td>${r.row} · ${esc(r.after.document)}<br>${esc(r.after.date)}<br>${esc(r.after.toolType)}</td><td>${esc(r.kind==='deleted'?'Ранее удалено':r.kind)}${r.fields?.length?'<br>'+r.fields.map(f=>esc(FIELDS[f]||f)).join(', '):''}<div class="ws-long-text">${r.fields?.map(f=>`${esc(FIELDS[f]||f)}: ${esc(r.before?.[f]??'—')} → ${esc(r.after[f]??'—')}`).join('<br>')||''}</div></td><td>${['changed','ambiguous'].includes(r.kind)?`<select data-ws-choice="${r.row}">${option('','Выберите действие','')}${r.candidates.map(p=>option('keep:'+p.id,'Сохранить: '+p.toolType+' · '+p.sourceId,r.action==='keep'?'keep:'+r.oldId:'')).join('')}${r.candidates.map(p=>option('replace:'+p.id,'Заменить: '+p.toolType+' · '+p.sourceId,r.action==='replace'?'replace:'+r.oldId:'')).join('')}${option('add:','Добавить самостоятельной строкой',r.action==='add'?'add:':'')}</select>`:esc(r.kind==='deleted'?'Ранее удалено: только восстановление владельцем':r.kind==='unchanged'?'Сохранить действующую строку':'Добавить')}</td></tr>`).join('')}</tbody></table></div><div id="wo-feedback"></div>`,'Сверка ведомостей списаний','Объект, исходная дата и акт определяют ведомость; соседние акты сохраняются',true,`${btn('Назад','import-back')}${paging(c.page,c.limit,c.total,'comparison-page')}${btn('Применить выбранные соответствия','apply-matches')}${c.plan.ready?btn('Подтвердить актуальную сверку','confirm-statements','',true):''}`);
  }
  async function applyChoices(){
   for(const el of document.querySelectorAll('[data-ws-choice]')){
@@ -291,6 +293,34 @@ function detailView(w,d){
   const j=await waitJob(state.job.id);if(j.status!=='ready')throw Error(j.message);
   await comparisonDialog(state.comparisonPage);
  }
+
+function deletedView(w,d){
+ return `<section class="card section-gap" id="ws-deleted"><h3>Удалённые ведомости</h3>${d.rows.filter(r=>r.scope==='statement').map(r=>`<article class="ws-ledger-row"><strong>${esc(r.siteName)} · ${esc(fmtDate(r.date))} · ${esc(r.document)}</strong><p>${r.rowCount} позиций · ${esc(r.at)} · ${esc(r.actor)}</p><div class="ws-register-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div><small>${esc(l)}</small><strong>${metricCell(r.metrics,k)}</strong></div>`).join('')}</div>${isOwner()?btn('Восстановить','restore',`data-ws-operation="${r.operation}"`):''}</article>`).join('')||empty('Удалённых ведомостей нет')}</section>`;
+}
+async function removalDialog(key,rowId=null){
+ if(!isOwner())throw Error('Действие доступно только владельцу');
+ const d=await request('/api/writeoff-statements/'+key+'?limit=1'),r=rowId?dataset(current()).data?.rows.find(x=>x.id===rowId):null;
+ if(rowId&&!r)throw Error('Обновите ведомость и выберите строку');
+ const scope=!rowId||d.rowCount===1?'statement':'row',label=scope==='statement'?'Удалить ведомость':'Удалить строку';
+ state.lifecycle={path:'/api/writeoff-statements/'+key+'/remove',body:{operationId:crypto.randomUUID().replaceAll('-',''),expectedRevision:d.revision,scope,...(scope==='row'?{recordId:rowId}:{})},scope};
+ openModal(`<p><strong>${esc(d.siteName)} · ${esc(fmtDate(d.date))} · ${esc(d.document)}</strong></p>${r?`<p>${esc(r.toolType)} · ${format(r.quantity,'quantity')} · первоначальная ${format(r.cost,'cost')} · остаточная ${format(r.residual,'residual')}</p>`:''}${scope==='statement'?`<p>${d.rowCount} действующих позиций, включая скрытые фильтром и другие страницы.${rowId?' Это последняя строка: удаляется ведомость целиком.':''}</p><div class="ws-register-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div><small>${l}</small><strong>${metricCell(d.metrics,k)}</strong></div>`).join('')}</div>`:''}<p class="notice">Данные сохранятся в истории. Восстановление доступно только владельцу.</p><div id="wo-feedback" role="alert"></div>`,label,'Подтвердите выбранную операцию',true,btn('Отмена','cancel-lifecycle')+btn(label,'confirm-lifecycle','',true));
+}
+async function restoreDialog(operation){
+ const list=await request('/api/writeoff-statements/deleted?site='+encodeURIComponent(current().site));
+ const item=list.rows.find(r=>r.operation===operation);if(!item)throw Error('Операция уже восстановлена или не найдена');
+ state.lifecycle={path:'/api/writeoff-statements/deleted/'+operation+'/restore',body:{operationId:crypto.randomUUID().replaceAll('-',''),expectedRevision:item.revision},scope:'restore'};
+ openModal(`<p>${esc(item.siteName)} · ${esc(fmtDate(item.date))} · ${esc(item.document)}</p><p>Будут возвращены только ${item.rowCount} позиций выбранной операции. Ранее отдельно удалённые строки останутся удалёнными.</p><div id="wo-feedback"></div>`,'Восстановить выбранные данные','Без замещения действующих позиций',true,btn('Отмена','cancel-lifecycle')+btn('Восстановить','confirm-lifecycle','',true));
+}
+async function performLifecycle(){
+ if(!state.lifecycle)return;
+ const op=state.lifecycle;await post(op.path,op.body);const w=current();
+ if(op.scope==='statement')w.selected=null;
+ state.lifecycle=null;closeModal();await changed();toast(op.scope==='restore'?'Данные восстановлены':'Данные удалены из действующих итогов');
+}
+async function historyDialog(id){
+ const h=await request('/api/writeoff-statements/'+id+'/history');
+ openModal(h.rows.map(v=>`<article class="timeline-item"><strong>Версия ${v.number} · ${esc(v.reason)}</strong><small>${esc(v.created_at)} · ${esc(v.author_id)}</small><details><summary>Исходные и новые значения</summary><pre class="ws-long-text">${esc(JSON.stringify(v.summary,null,2))}</pre></details></article>`).join('')+h.deleted.filter(r=>r.scope==='row').map(r=>`<article class="timeline-item"><strong>Удалённая строка · ${esc(r.at)}</strong>${isOwner()?btn('Восстановить строку','restore',`data-ws-operation="${r.operation}"`):''}</article>`).join(''),'История версий ведомости','Исходные записи остаются неизменными',true,btn('Закрыть','close'));
+}
  async function download(url){
   const r=await fetch(url,{credentials:'same-origin',headers:{'X-KSU-Expected-User':sessionUser.id}});
   if(!r.ok)throw Error('Не удалось сформировать выгрузку');
@@ -326,7 +356,7 @@ function detailView(w,d){
   if(e.target.closest('[data-ws-no-open]')&&!target.dataset.woAction)return;
   if(target.dataset.wsOther!=null){state.other=target.dataset.wsOther==='1';render();return}
   if(target.dataset.wsTab){w.tab=target.dataset.wsTab;render();return}
-  if(target.dataset.wsGroup){w.group=target.dataset.wsGroup;render();return}
+  if(target.dataset.wsGroup){w.group=target.dataset.wsGroup;w.seriesPage=0;render();return}
   if(target.dataset.wsOpen){openStatement(w,target.dataset.wsOpen);return}
   if(target.hasAttribute('data-ws-overview')||target.hasAttribute('data-ws-review')){
    const global=workspace('');global.filters={inventoryYear:state.overviewYear,...(target.hasAttribute('data-ws-review')?{recovery:'review'}:{})};global.selected=null;global.page=1;global.tab='register';state.other=false;navTo('reports');return;
@@ -342,6 +372,7 @@ function detailView(w,d){
   if(action==='back'){w.selected=null;w.restoreScroll=true;reload();return}
   if(action==='review-rows'){w.filters.recovery='review';w.matchesOnly=true;w.detailPage=1;reload();return}
   if(action==='toggle-row'){w.openRows=w.openRows||new Set();if(w.openRows.has(target.dataset.wsId))w.openRows.delete(target.dataset.wsId);else w.openRows.add(target.dataset.wsId);render();return}
+  if(action==='series-page'){w.seriesPage=Math.max(0,(w.seriesPage||0)+Number(target.dataset.wsStep));render();return}
   if(action==='clear'){w.filters={};w.page=1;reload();return}
   if(action==='reload'){reload();return}
   if(action==='page'){w.page+=Number(target.dataset.wsStep);reload();return}
@@ -349,7 +380,12 @@ function detailView(w,d){
   if(action==='close'){if(!state.busy)closeModal();return}
   if(action==='accept-conflict'){const x=state.editor;x.revision=x.review.revision;if(x.recordId)x.recordId=x.review.recordId;x.payload=null;x.operationId=crypto.randomUUID().replaceAll('-','');feedback('Сверка принята. Проверьте ввод и сохраните ведомость.');return}
   if(action==='open-existing'){state.editor=null;closeModal();openStatement(w,target.dataset.wsId);return}
+  if(action==='cancel-lifecycle'){if(!state.busy){state.lifecycle=null;closeModal()}return}
   exclusive(async()=>{
+   if(action==='remove-row')await removalDialog(w.selected,target.dataset.wsId);
+   if(action==='remove-statement')await removalDialog(target.dataset.wsStatement||w.selected);
+   if(action==='restore')await restoreDialog(target.dataset.wsOperation);
+   if(action==='confirm-lifecycle')await performLifecycle();
    if(action==='review-conflict')await conflictReview();
    if(action==='import'){state.choices={};await openImport()}
    if(action==='preview')await preview();
@@ -368,10 +404,7 @@ function detailView(w,d){
    if(action==='errors')await download('/api/decision-imports/'+state.job.id+'/errors.csv');
    if(action==='export-register')await download(`/api/writeoff-statements/export.${target.dataset.wsExt}?${params(w)}`);
    if(action==='export-detail')await download(`/api/writeoff-statements/${w.selected}/export.${target.dataset.wsExt}?${params(w,true)}`);
-   if(action==='history'){
-    const h=await request('/api/writeoff-statements/'+w.selected+'/history');
-    openModal(h.rows.map(v=>`<article class="timeline-item"><strong>Версия ${v.number} · ${esc(v.reason)}</strong><small>${esc(v.created_at)} · ${esc(v.author_id)}</small><details><summary>Исходные и новые значения</summary><pre class="ws-long-text">${esc(JSON.stringify(v.summary,null,2))}</pre></details></article>`).join('')||empty(),'История версий ведомости','Исходные записи остаются неизменными',true,btn('Закрыть','close'));
-   }
+   if(action==='history')await historyDialog(w.selected);
   });
  });
 })();
