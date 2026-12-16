@@ -83,6 +83,8 @@ CREATE OR REPLACE FUNCTION state_revision() RETURNS bigint LANGUAGE sql STABLE S
 UPDATE schema_version SET version=2;
 '''
         return tables
+    for table in rules:
+        rules[table]=rules[table].replace("coalesce(actor_role(),'')<>'manager'","NOT statement_can_edit()").replace("actor_role()<>'manager'","NOT statement_can_edit()").replace("actor_role()='manager'","statement_can_edit()")
     # SQLite's API-side site checks are backed by insert guards and append-only triggers.
     # accessible() is registered on its actor-bound connection as in PostgreSQL.
     for table,condition in rules.items():

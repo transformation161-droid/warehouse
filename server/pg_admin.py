@@ -85,6 +85,9 @@ def grant_runtime(connection,role):
         connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.'+function+' TO {}').format(ident))
     if connection.execute("select to_regprocedure('ksu.site_passport_version()')").fetchone()[0] is not None:
         connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.site_passport_version() TO {}').format(ident))
+    if connection.execute("select to_regprocedure('ksu.statement_access_version()')").fetchone()[0] is not None:
+        for function in ('statement_bindings()','statement_can_edit()','statement_is_owner()','statement_access_version()','statement_was_deleted(text,text)'):
+            connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.'+function+' TO {}').format(ident))
     # A restored PR40 database includes this feature marker in pg_dump. The
     # restore path revokes PUBLIC function EXECUTE, then must restore the
     # runtime-specific grant; older v4 backups may not contain the marker.
@@ -126,6 +129,8 @@ def upgrade_schema(connection):
     from .viewer_schema import read_functions
     connection.execute(read_functions())
     connection.execute((ROOT/'server/postgres/006_site_passports.sql').read_text())
+    from .statement_policy import apply as writeoff_policy
+    writeoff_policy(connection)
 
 
 def upgrade(dsn,role,backup_role=None):
