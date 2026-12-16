@@ -45,8 +45,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
-      - name: Isolated PG17, manual and Excel, RLS, independent restore and real UI
-        run: python -u -m tests.statements_pg_acceptance --output "${{ runner.temp }}/statement-acceptance"
+      - name: Targeted PG17 financial permissions, reversible lifecycle and 1366/390 UI
+        run: python -u -m tests.statement_revision_acceptance --output "${{ runner.temp }}/statement-acceptance"
       - name: Synthetic reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

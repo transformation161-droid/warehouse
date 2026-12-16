@@ -170,10 +170,13 @@ def commit(folder,db):
             for p in plan['rows']:
                 site,row = incoming[p['row']]
                 old = by_id.get(p['oldId'])
+                source_alias=row.get('sourceId')
                 if p['action'] == 'keep':
                     ident = old['id']
                 else:
                     ident = uuid4().hex
+                    if old:
+                        for field in ('sourceId','site','date','document'):row[field]=old.get(field)
                     row['_originKind'] = 'excel'
                     row['_lineage'] = old.get('_lineage',old['id']) if old else ident
                     document = old['documentId'] if old else (by_statement.get(p['statementId']) or [{}])[0].get('documentId')
@@ -183,7 +186,7 @@ def commit(folder,db):
                               'sheet':sheet,'sourceRow':p['row'],'siteId':site}
                     changes.setdefault(document,[]).append(change)
                 claims.append({'file':meta['sha256'],'sheet':sheet,'row':p['row'],'id':ident,
-                               'sourceId':row.get('sourceId')})
+                               'sourceId':source_alias})
             metadata = {k:meta[k] for k in ('sha256','name','signature','settings','mapping','processed','accepted','rejected','skipped','formulaCells','styles','date1904')}
             metadata.update(kind='statement-import',statementClaims=claims,comparisonCounts=plan['counts'])
             if db.backend == 'postgresql':
