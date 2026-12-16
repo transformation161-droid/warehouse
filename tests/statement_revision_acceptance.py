@@ -51,7 +51,7 @@ def run(output):
     time.sleep(.025)
    raise AssertionError('Import deadline')
   def upload(c,rows):
-   r=c.post('/api/decision-imports',content=workbook(rows),headers={'X-KSU-Filename':'SYNTHETIC.xlsx'});assert r.status_code==200,r.text
+   r=c.post('/api/decision-imports',content=rows if isinstance(rows,bytes) else workbook(rows),headers={'X-KSU-Filename':'SYNTHETIC.xlsx'});assert r.status_code==200,r.text
    ident=r.json()['id'];wait(c,ident)
    r=c.post('/api/decision-imports/'+ident+'/preview',json={'reportPeriod':'2031-Q2','siteAliases':{'ДЕМО · Север':'s1','ДЕМО · Юг':'s2'},'aliasesConfirmed':True});assert r.status_code==200,r.text
    j=wait(c,ident);assert j['status']=='ready',j.get('message');return ident,j
@@ -92,13 +92,23 @@ def run(output):
    passed('bound_ksu_create_excel_confirm_edit_other_author_preserve_absent_row_and_actual_audit_author')
 
    row=next(r for r in d['rows'] if r['toolType']=='ДЕМО · Пила B')
+   original_file=workbook([source(sourceId=row['sourceId'],document=row['document'],date=row['date'],toolType=row['toolType'],cost='200',residual='100',reimbursed='20')])
+   ident,j=upload(ksu,original_file)
+   assert ksu.post('/api/decision-imports/'+ident+'/commit').status_code==200
+   assert wait(ksu,ident)['status']=='done'
    rowop,p=remove(key,'row',row['id'])
    assert manager.post('/api/writeoff-statements/'+key+'/remove',json=p).json()['duplicate']
    assert detail(key)['metrics']['cost']['value']=='400'
    assert manager.post('/api/writeoff-statements/'+key+'/remove',json={**p,'operationId':uuid4().hex}).status_code==409
-   # New file and forced commit must not revive the removed position.
-   ident,j=upload(ksu,[source(document=row['document'],date=row['date'],toolType=row['toolType'],cost='201',residual='100',reimbursed='20')])
-   assert not j['statementPlan']['ready'] and j['statementPlan']['counts'].get('deleted')==1
+   # The exact prior file is a harmless duplicate after deletion, never a restore.
+   ident,j=upload(ksu,original_file)
+   assert not j['statementPlan']['ready'] and j['statementPlan']['counts'].get('deleted')==1,j['statementPlan']
+   assert ksu.post('/api/decision-imports/'+ident+'/commit').status_code==200
+   repeated=wait(ksu,ident);assert repeated['status']=='done' and repeated['duplicate']
+   assert detail(key)['totalRows']==2
+   # A changed file and forced commit must not revive the removed source identity.
+   ident,j=upload(ksu,[source(sourceId=row['sourceId'],document=row['document'],date=row['date'],toolType=row['toolType'],cost='201',residual='100',reimbursed='20')])
+   assert not j['statementPlan']['ready'] and j['statementPlan']['counts'].get('deleted')==1,j['statementPlan']
    assert ksu.post('/api/decision-imports/'+ident+'/commit').status_code==200
    assert wait(ksu,ident)['status']=='error'
    assert detail(key)['totalRows']==2
