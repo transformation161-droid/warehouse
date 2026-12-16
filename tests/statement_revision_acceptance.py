@@ -208,7 +208,7 @@ def run(output):
      expect(page.locator('.ws-overview-primary .stat-card')).to_have_count(3);expect(page.locator('.ws-overview-amount')).to_have_count(4)
      fit();page.screenshot(path=str(out/'01-overview.png'))
      page.locator('[data-ws-overview]').first.click();expect(page.locator('.ws-ledger-row')).not_to_have_count(0,timeout=20000)
-     expect(page.locator('.ws-ledger-row').first.locator('[data-ws-total]')).to_have_count(5);fit();page.screenshot(path=str(out/'02-register.png'))
+     expect(page.locator('.ws-ledger-row').first.locator('[data-ws-total]')).to_have_count(5);fit();page.screenshot(path=str(out/'02-register.png'),full_page=True)
      page.locator('button[data-ws-open="'+keys[-1]+'"]').click();expect(page.locator('.ws-position-table')).to_be_visible()
      expect(page.locator('.ws-position-table thead th')).to_have_count(7);fit()
      page.locator('.ws-position-wrap [data-wo-action=toggle-row]').first.click();expect(page.locator('.ws-detail-row [data-ws-source-field]')).to_have_count(17)
@@ -217,7 +217,10 @@ def run(output):
      expect(page.locator('[data-wo-action=confirm-lifecycle]')).to_be_visible()
      page.locator('[data-wo-action=cancel-lifecycle]').click()
      assert detail(keys[-1])['totalRows']==6
-     page.locator('.ws-position-wrap .ws-menu summary').first.click();fit();page.screenshot(path=str(out/'03-statement-owner.png'))
+     owner_menu=page.locator('.ws-position-wrap .ws-menu').first
+     if owner_menu.get_attribute('open') is None:owner_menu.locator('summary').click()
+     expect(owner_menu.locator('[data-wo-action=remove-row]')).to_be_visible()
+     fit();page.screenshot(path=str(out/'03-statement-owner.png'),full_page=True)
      page.locator('[data-wo-action=back]').click();page.locator('[data-ws-tab=graphs]').click()
      expect(page.locator('[data-ws-chart]')).to_have_count(4,timeout=20000)
      expect(page.locator('[data-ws-period]')).to_have_count(16);expect(page.locator('.ws-sr-only')).to_have_count(4)
