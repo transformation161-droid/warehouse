@@ -1,48 +1,38 @@
-/* Shared four-chart view of exact server aggregations. */
 'use strict';
-(function statementCharts(){
+(function compactCharts(){
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const color=s=>{let h=[...s].reduce((n,c)=>(n*31+c.codePointAt(0))>>>0,0);h=Math.imul(h^(h>>>16),0x45d9f3b);h=Math.imul(h^(h>>>16),0x45d9f3b);h=(h^(h>>>16))>>>0;return 'hsl('+(h%36000)/100+' 62% '+(35+(h>>>16)%10)+'%)'};
+ const palette=['#1565a7','#b64c16','#007d66','#922c80','#6d6411','#cf3150','#4646aa','#087c94','#704021','#4d7032','#8240b4','#a65200'],colors={sites:new Map(),tools:new Map(),reasons:new Map()};
  const labels={residual:'Остаточная стоимость, ₽',quantity:'Количество списанных единиц, ед.',cost:'Первоначальная стоимость, ₽',delta:'Изменение остаточной стоимости, ₽'};
- const fmt=(v,k)=>v==null?'—':(k==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:k==='quantity'?6:4}).format(v);
- function chart(series,metric,xlabels,lines,show){
-  const values=series.flatMap(s=>s[metric]).filter(v=>v!=null).map(Number);
-  const low=Math.min(0,...values),rawHigh=Math.max(0,...values),high=rawHigh===low?low+1:rawHigh,span=high-low;
-  const maxLabel=Math.max(8,...values.map(v=>fmt(v,metric).length));
-  const step=Math.max(70,maxLabel*7+12),width=Math.max(600,4*(series.length*step+35)),height=Math.max(300,lines?series.length*16+110:300);
-  const left=Math.max(65,maxLabel*6+14),right=20,top=32,bottom=52,plotH=height-top-bottom;
-  const y=v=>top+(high-Number(v))/span*plotH,zero=y(0),part=(width-left-right)/4;
-  const annotations=[[],[],[],[]];
-  let svg=`<svg role="img" aria-label="${esc(labels[metric])}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><line x1="${left}" x2="${width-right}" y1="${zero}" y2="${zero}" stroke="#63778a"/>`;
-  for(let n=0;n<5;n++){const v=low+span*n/4,yy=y(v);svg+=`<line x1="${left}" x2="${width-right}" y1="${yy}" y2="${yy}" stroke="#e1e8ef"/><text x="4" y="${yy-3}" font-size="10" fill="#65798c">${esc(fmt(v,metric))}</text>`}
-  for(let q=0;q<4;q++)svg+=`<text x="${left+part*(q+.5)}" y="${height-12}" text-anchor="middle" font-size="12">${esc(xlabels[q])}</text>`;
+ const fmt=(v,k,compact=false)=>v==null?'—':(k==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:compact?2:k==='quantity'?6:4,...(compact?{notation:'compact',compactDisplay:'short'}:{})}).format(v);
+ function color(group,label){const map=colors[group];if(!map.has(label))map.set(label,palette[map.size%palette.length]);return map.get(label)}
+ function marker(x,y,index,c){if(index===1)return `<rect x="${x-4}" y="${y-4}" width="8" height="8" fill="${c}"/>`;if(index===2)return `<path d="M${x},${y-5}l5,9h-10z" fill="${c}"/>`;return `<circle cx="${x}" cy="${y}" r="4" fill="${c}"/>`}
+ function chart(series,key,xlabels,group,show,year){
+  const width=520,height=300,left=62,right=12,top=75,bottom=43,ph=height-top-bottom,part=(width-left-right)/4;
+  const nums=series.flatMap(s=>s[key]).filter(v=>v!=null).map(Number),lo=Math.min(0,...nums),max=Math.max(0,...nums),hi=max===lo?lo+1:max,span=hi-lo;
+  const y=v=>top+(hi-Number(v))/span*ph,zero=y(0);
+  let svg=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(labels[key])}">`;
+  for(let i=0;i<5;i++){const v=lo+span*i/4;svg+=`<line x1="${left}" x2="${width-right}" y1="${y(v)}" y2="${y(v)}" stroke="#e4ebf2"/><text x="${left-7}" y="${y(v)+4}" text-anchor="end" font-size="11">${esc(fmt(v,key,true))}</text>`}
+  svg+=`<line x1="${left}" x2="${width-right}" y1="${zero}" y2="${zero}" stroke="#697c8e"/>`;
+  xlabels.forEach((l,i)=>{svg+=`<text data-ws-period="${i}" x="${left+part*(i+.5)}" y="${height-15}" font-size="12" text-anchor="middle">${esc(l)}</text>`});
   series.forEach((s,index)=>{
-   const c=color(s.label),points=[];
-   for(let q=0;q<4;q++){
-    const v=s[metric][q];if(v==null){points.push(null);continue}
-    const x=lines?left+part*(q+.5):left+part*q+35+index*step+step/2;
-    const yy=y(v),label=fmt(v,metric)+(s.partial?.[metric]?.[q]?' *':'');points.push([x,yy]);
-    if(lines){if(show)annotations[q].push({x,y:yy,text:label,color:c});svg+=`<circle cx="${x}" cy="${yy}" r="4" fill="${c}"><title>${esc(s.label+' · '+xlabels[q]+' · '+fmt(v,metric))}</title></circle>`;}
-    else{
-     svg+=`<rect x="${x-16}" y="${Math.min(yy,zero)}" width="32" height="${Math.max(1,Math.abs(zero-yy))}" fill="${c}" rx="2"><title>${esc(s.label+' · '+xlabels[q]+' · '+fmt(v,metric))}</title></rect>`;
-     if(show)svg+=`<text x="${x}" y="${Number(v)<0?yy+15:yy-8}" text-anchor="middle" font-size="11">${esc(label)}</text>`;
-    }
-   }
-   if(lines)for(let q=1;q<4;q++)if(points[q-1]&&points[q])svg+=`<line x1="${points[q-1][0]}" y1="${points[q-1][1]}" x2="${points[q][0]}" y2="${points[q][1]}" stroke="${c}" stroke-width="2"/>`;
+   const c=color(group,s.label),points=[];
+   s[key].forEach((v,q)=>{
+    const center=left+part*(q+.5),x=group==='reasons'&&key!=='delta'?center:center+(index-(series.length-1)/2)*24;
+    if(show)svg+=`<text class="ws-svg-value" x="${center}" y="${17+index*16}" font-size="12" text-anchor="middle" style="fill:${c}">${esc(fmt(v,key,true)+(v!=null&&s.partial?.[key]?.[q]?' *':''))}</text>`;
+    if(v==null){points.push(null);return}const yy=y(v);points.push([x,yy]);
+    if(group==='reasons'&&key!=='delta')svg+=marker(x,yy,index,c);
+    else svg+=`<rect x="${x-9}" y="${Math.min(yy,zero)}" width="18" height="${Math.max(1,Math.abs(yy-zero))}" fill="${c}" rx="2"><title>${esc(s.label+' · '+xlabels[q]+' · '+fmt(v,key))}</title></rect>`;
+   });
+   if(group==='reasons'&&key!=='delta')for(let q=1;q<4;q++)if(points[q-1]&&points[q])svg+=`<line x1="${points[q-1][0]}" y1="${points[q-1][1]}" x2="${points[q][0]}" y2="${points[q][1]}" stroke="${c}" stroke-width="2"${index?` stroke-dasharray="${index===1?'7 4':'2 4'}"`:''}/>`;
   });
-  if(lines&&show)for(const labels of annotations){
-   labels.sort((a,b)=>a.y-b.y);let last=top-16;
-   for(const a of labels){a.ly=Math.max(a.y,last+15);last=a.ly;}
-   if(last>height-bottom-5){let next=height-bottom+10;for(let i=labels.length-1;i>=0;i--){labels[i].ly=Math.min(labels[i].ly,next-15);next=labels[i].ly;}}
-   for(const a of labels)svg+=`<line x1="${a.x+4}" y1="${a.y}" x2="${a.x+8}" y2="${a.ly}" stroke="${a.color}" opacity=".5"/><text x="${a.x+10}" y="${a.ly+4}" font-size="11" fill="${a.color}">${esc(a.text)}</text>`;
-  }
   svg+='</svg>';
-  const numbers=show?`<div class="table-wrap ws-values"><table class="table"><caption>Значения по кварталам · ${esc(labels[metric])}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th><span style="color:${color(s.label)}">●</span> ${esc(s.label)}</th>${s[metric].map((v,i)=>`<td>${esc(fmt(v,metric)+(v!=null&&s.partial?.[metric]?.[i]?' *':''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
-  return `<section class="card ws-chart" data-ws-chart="${metric}"><h3 class="card-title">${esc(labels[metric])}</h3>${!values.length?'<p class="muted">Нет данных для расчёта. Нужны оба периода для сравнения.</p>':`<div class="ws-svg-scroll">${svg}</div>`}${numbers}</section>`;
+  const accessible=`<table class="ws-sr-only"><caption>${esc(labels[key])} · ${year}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th>${esc(s.label)}</th>${s[key].map((v,q)=>`<td>${esc(fmt(v,key)+(v!=null&&s.partial?.[key]?.[q]?' · неполные данные':''))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  return `<section class="card ws-chart" data-ws-chart="${key}"><h3>${esc(labels[key])}</h3>${svg}${accessible}</section>`;
  }
- function render(data,{group='sites',showValues=true}={}){
-  const series=data.groups[group]?.series||[],quarters=data.quarters.map(p=>p.slice(-2)+' · '+p.slice(0,4));
-  return `<p class="small muted">Суммы по отчётным кварталам ${data.year} года. «—» — нет данных; 0 — подтверждённый ноль. «*» — известная сумма при неполном заполнении; разница также может быть неполной. Изменение: II − I, III − II, IV − III; итог года IV − I. Все категории доступны горизонтальной прокруткой.</p><div class="ws-legend">${series.map(s=>`<span><i style="background:${color(s.label)}"></i>${esc(s.label)}</span>`).join('')}</div><div class="ws-chart-grid">${['residual','quantity','cost','delta'].map(k=>chart(series,k,k==='delta'?data.deltaLabels:quarters,group==='reasons'&&k!=='delta',showValues)).join('')}</div>`;
+ function render(data,{group='sites',showValues=true,page=0}={}){
+  const all=data.groups[group]?.series||[];all.forEach(s=>color(group,s.label));
+  const series=all.slice(page*3,page*3+3),quarters=['I','II','III','IV'];
+  return `<h3 class="ws-graph-year">Отчётный год ${data.year}</h3><div class="ws-legend">${series.map((s,i)=>`<span><i style="background:${color(group,s.label)}"></i>${['●','■','▲'][i]} ${esc(s.label)}</span>`).join('')}</div><div class="ws-chart-grid">${['residual','quantity','cost','delta'].map(k=>chart(series,k,k==='delta'?['II − I','III − II','IV − III','IV − I']:quarters,group,showValues,data.year)).join('')}</div>`;
  }
  window.WriteoffStatementCharts={render};
 })();
