@@ -38,7 +38,7 @@ DECLARE v record; item jsonb; n jsonb:=NEW.data::jsonb; BEGIN
    IF NOT statement_is_owner() THEN RAISE EXCEPTION 'owner binding required' USING ERRCODE='42501'; END IF;
    FOR item IN SELECT * FROM jsonb_array_elements(v.summary_json::jsonb->'items') LOOP
     IF item->>'id'=n->>'_restoresId' AND item->>'site_id'=NEW.site_id
-    AND (item->'data'-'_restoresId'-'_restoreOperation')=(n-'_restoresId'-'_restoreOperation') THEN RETURN NEW; END IF;
+    AND ((item->'data')-'_restoresId'-'_restoreOperation')=(n-'_restoresId'-'_restoreOperation') THEN RETURN NEW; END IF;
    END LOOP;
    RAISE EXCEPTION 'restore snapshot mismatch' USING ERRCODE='23514';
   END IF;

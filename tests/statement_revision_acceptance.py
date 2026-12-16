@@ -232,6 +232,46 @@ def run(output):
      expect(page.locator('#ws-register')).to_be_visible(timeout=20000);assert page.locator('[data-ws-filter=site]').count()==0
      page.locator('[data-wo-action=clear]').click();expect(page.locator('.ws-ledger-row')).not_to_have_count(0);fit()
      assert page.locator('.ws-reg-site').count()==0
+     # Last remaining row uses one whole-statement confirmation and UI restore.
+     page.locator('[data-nav=reports]').click()
+     page.locator('[data-wo-action=back]').click()
+     page.locator('button[data-ws-open="'+a+'"]').click()
+     expect(page.locator('.ws-position-table')).to_be_visible()
+     page.locator('.ws-position-wrap .ws-menu summary').first.click()
+     page.locator('.ws-position-wrap [data-wo-action=remove-row]').first.click()
+     expect(page.locator('.modal-backdrop')).to_have_count(1)
+     expect(page.locator('[data-wo-action=confirm-lifecycle]')).to_have_text('Удалить ведомость')
+     page.locator('[data-wo-action=confirm-lifecycle]').click()
+     expect(page.locator('.modal-backdrop')).to_have_count(0,timeout=20000)
+     page.locator('[data-ws-tab=deleted]').click()
+     expect(page.locator('#ws-deleted')).to_be_visible()
+     pending_op=next(r['operation'] for r in manager.get('/api/writeoff-statements/deleted').json()['rows'] if r['id']==a and r['scope']=='statement')
+     page.locator('[data-wo-action=restore][data-ws-operation="'+pending_op+'"]').click()
+     page.locator('[data-wo-action=confirm-lifecycle]').click()
+     expect(page.locator('.modal-backdrop')).to_have_count(0,timeout=20000)
+     assert detail(a)['totalRows']==1
+
+     # The bound inspector gets the same financial editor without owner actions.
+     page.locator('[data-action=logout]').click()
+     page.locator('input[name=username]').fill('inspector')
+     page.locator('input[name=password]').fill(accounts['inspector']['password'])
+     page.locator('button[type=submit]').click()
+     expect(page.locator('[data-ws-overview-year]')).to_be_visible(timeout=20000)
+     page.locator('[data-nav=reports]').click()
+     expect(page.locator('[data-wo-action=create]')).to_be_visible(timeout=20000)
+     expect(page.locator('[data-ws-tab=deleted]')).to_have_count(0)
+     page.locator('button[data-ws-open="'+keys[-1]+'"]').click()
+     expect(page.locator('.ws-position-table')).to_be_visible()
+     expect(page.locator('[data-wo-action=remove-row]')).to_have_count(0)
+     expect(page.locator('[data-wo-action=remove-statement]')).to_have_count(0)
+     active=detail(keys[-1],ksu)['rows'][0]
+     page.locator('.ws-position-wrap [data-wo-action=edit][data-ws-id="'+active['id']+'"]').click()
+     expect(page.locator('.modal-head h3')).to_have_text('Изменить строку')
+     page.locator('[data-ws-field=reimbursed]').fill('543211,98')
+     page.locator('[data-wo-action=save-editor]').click()
+     expect(page.locator('#ws-editor')).to_have_count(0,timeout=20000)
+     updated=next(r for r in detail(keys[-1],ksu)['rows'] if r['sourceId']==active['sourceId'])
+     assert updated['reimbursed']=='543211.98' and updated['authorId']=='inspector'
      assert not errors,errors
      ctx.close();browser.close()
    finally:server.should_exit=True;thread.join(timeout=10)
