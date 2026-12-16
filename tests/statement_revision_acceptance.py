@@ -25,7 +25,7 @@ def run(output):
   (out/'report.json').write_text(json.dumps({'complete':False,'synthetic_only':True,'checks':checks,'errors':errors},indent=2))
  origin='http://127.0.0.1:'+str(unused_port())
  with pilot(origin) as (app,accounts,pg),patch.dict(os.environ,{'KSU_WRITEOFF_OWNER_ID':'manager','KSU_WRITEOFF_EDITOR_ID':'inspector'}):
-  with psycopg.connect(pg['source']['admin'],row_factory=dict_row) as raw:
+  with psycopg.connect(pg['source']['admin']) as raw:
    before=fingerprints(raw,True);apply(raw,'manager','inspector');assert fingerprints(raw,True)==before
    con=Connection(raw)
    for ident,role in [('othermanager','manager'),('otherinspector','inspector')]:
