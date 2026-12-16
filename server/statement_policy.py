@@ -10,17 +10,17 @@ CREATE OR REPLACE FUNCTION statement_is_owner() RETURNS boolean LANGUAGE sql STA
 CREATE OR REPLACE FUNCTION statement_access_version() RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;
 CREATE OR REPLACE FUNCTION statement_row_identity(value text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
  SELECT jsonb_object_agg(k,CASE WHEN k IN ('quantity','cost','residual','reimbursable','reimbursed')
- THEN coalesce(to_jsonb(nullif(value::jsonb->>k,'')::numeric),'null'::jsonb)
- ELSE coalesce(value::jsonb->k,'null'::jsonb) END)
+ THEN coalesce(to_jsonb(nullif($1::jsonb->>k,'')::numeric),'null'::jsonb)
+ ELSE coalesce($1::jsonb->k,'null'::jsonb) END)
  FROM unnest(ARRAY['decisionType','toolType','quantity','cost','residual','reason','caseCategory','investigation','decision','reimbursable','reimbursed','responsible','comment']) k $$;
 CREATE OR REPLACE FUNCTION statement_was_deleted(value text,site text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=ksu,pg_catalog AS $$
  SELECT EXISTS(SELECT 1 FROM decision_versions v CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(v.summary_json::jsonb->'items')='array' THEN v.summary_json::jsonb->'items' ELSE '[]'::jsonb END) i
  WHERE v.summary_json::jsonb->>'kind'='statement-delete'
  AND NOT EXISTS(SELECT 1 FROM decision_versions r WHERE r.summary_json::jsonb->>'kind'='statement-restore' AND r.summary_json::jsonb->>'restoresOperation'=v.summary_json::jsonb->>'operation')
- AND i->>'site_id'=site AND i->'data'->>'date'=value::jsonb->>'date'
- AND btrim(i->'data'->>'document')=btrim(value::jsonb->>'document')
- AND (v.summary_json::jsonb->>'scope'='statement' OR i->'data'->>'sourceId'=value::jsonb->>'sourceId'
- OR statement_row_identity((i->'data')::text)=statement_row_identity(value) OR i->'sourceAliases' ? (value::jsonb->>'sourceId'))) $$;
+ AND i->>'site_id'=site AND i->'data'->>'date'=$1::jsonb->>'date'
+ AND btrim(i->'data'->>'document')=btrim($1::jsonb->>'document')
+ AND (v.summary_json::jsonb->>'scope'='statement' OR i->'data'->>'sourceId'=$1::jsonb->>'sourceId'
+ OR statement_row_identity((i->'data')::text)=statement_row_identity($1) OR i->'sourceAliases' ? ($1::jsonb->>'sourceId'))) $$;
 CREATE OR REPLACE FUNCTION statement_version_security() RETURNS trigger LANGUAGE plpgsql SET search_path=ksu,pg_catalog AS $$
 DECLARE kind text:=NEW.summary_json::jsonb->>'kind'; BEGIN
  IF kind IN ('statement-delete','statement-restore') AND NOT statement_is_owner() THEN RAISE EXCEPTION 'owner binding required' USING ERRCODE='42501'; END IF;

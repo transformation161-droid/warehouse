@@ -92,6 +92,9 @@ def mutate(db,actor,ident,body,restore=False):
                 item['sourceAliases']=sorted(a for a in aliases if a)
             summary={'kind':'statement-delete','operation':op,'statementId':key,'scope':scope,'items':items,'actor':actor['id'],'at':now()}
         result={'id':key,'operation':op,'scope':scope,'duplicate':False}
+        if db.backend=='postgresql':
+            docs=len({r['document_id'] for r in items})
+            db.check_capacity(con,len(canonical(summary).encode())*max(1,docs)*3+65536)
         con.execute('insert into imports values(?,?,?,?)',(op,actor['id'],canonical({'kind':summary['kind'],'requestHash':request,'result':result}),now()))
         groups={}
         for item in items:groups.setdefault(item['document_id'],[]).append(item)
