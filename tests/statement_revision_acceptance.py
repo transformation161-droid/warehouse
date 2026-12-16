@@ -82,9 +82,9 @@ def run(output):
    assert wait(ksu,ident)['status']=='done'
    assert detail(created)['totalRows']==2
    key=create(manager,[line(toolType='ДЕМО · Дрель A',cost='100',residual='50',reimbursed='10'),line(toolType='ДЕМО · Пила B',cost='200',residual='100',reimbursed='20'),line(toolType='ДЕМО · Рулетка C',cost='300',residual='150',reimbursed='30')])
-   before=detail(key);old=before['rows'][0]
+   before=detail(key);old=next(r for r in before['rows'] if r['toolType']=='ДЕМО · Дрель A')
    edit(ksu,key,old['id'],reimbursed='5000')
-   d=detail(key);assert d['metrics']['reimbursed']['value']=='5050'
+   d=detail(key);assert d['metrics']['reimbursed']['value']=='5050',d['metrics']
    successor=next(r for r in d['rows'] if r['toolType']==old['toolType'])
    assert all(successor[f]==old[f] for f in ('sourceId','siteId','date','document'))
    history=ksu.get('/api/writeoff-statements/'+key+'/history').json()['rows']
