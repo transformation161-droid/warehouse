@@ -1,9 +1,11 @@
 """Explicit server/admin account bindings; no login/name inference."""
 import os,re,json
 from fastapi import HTTPException
-def binding(kind):
+def binding(kind,strict=False):
     value=os.getenv('KSU_WRITEOFF_'+kind.upper()+'_ID','').strip()
-    if value and not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',value):raise ValueError('Invalid financial account ID')
+    if value and not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',value):
+        if strict:raise ValueError('Invalid financial account ID')
+        return ''
     return value
 def capabilities(db,actor,con=None):
     if con is None:

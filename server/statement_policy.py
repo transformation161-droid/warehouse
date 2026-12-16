@@ -92,7 +92,7 @@ def main():
         with connect(dsn) as con:
             con.execute("set local lock_timeout='15s'");con.execute("set local statement_timeout='120s'")
             before=fingerprints(con,True)
-            apply(con,binding('owner'),binding('editor'));grant_runtime(con,'ksu_runtime')
+            apply(con,binding('owner',True),binding('editor',True));grant_runtime(con,'ksu_runtime')
             if fingerprints(con,True)!=before:raise ValueError('Business data changed')
         print(json.dumps({'policy':1,'business_data_preserved':True}))
     except Exception as error:raise SystemExit('Writeoff policy upgrade refused: '+type(error).__name__) from None

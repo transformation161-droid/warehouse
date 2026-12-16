@@ -149,6 +149,10 @@ def run(output):
      assert clients[who].post('/api/writeoff-statements/'+key+'/remove',json={'operationId':uuid4().hex,'expectedRevision':detail(key)['revision']}).status_code==403
      assert clients[who].post('/api/writeoff-statements/deleted/'+op+'/restore',json={'operationId':uuid4().hex,'expectedRevision':'a'*64}).status_code==403
    with psycopg.connect(pg['source']['admin']) as con:apply(con,'manager','inspector')
+   with patch.dict(os.environ,{'KSU_WRITEOFF_OWNER_ID':'DEMO / invalid'}):
+    assert manager.get('/api/writeoff-statements/capabilities').json()=={'edit':True,'owner':False}
+    assert ksu.get('/api/writeoff-statements/capabilities').json()['edit']
+    assert manager.post('/api/writeoff-statements/'+key+'/remove',json={'operationId':uuid4().hex,'expectedRevision':detail(key)['revision']}).status_code==403
    # Direct SQL cannot bypass owner policy or retire a row without a replacement.
    for who in ('inspector','othermanager','viewer'):
     denied=False
@@ -260,7 +264,7 @@ def run(output):
      page.locator('input[name=username]').fill('inspector')
      page.locator('input[name=password]').fill(accounts['inspector']['password'])
      page.locator('button[type=submit]').click()
-     expect(page.locator('[data-ws-overview-year]')).to_be_visible(timeout=20000)
+     expect(page.locator('[data-nav=reports]')).to_be_visible(timeout=20000)
      page.locator('[data-nav=reports]').click()
      expect(page.locator('[data-wo-action=create]')).to_be_visible(timeout=20000)
      expect(page.locator('[data-ws-tab=deleted]')).to_have_count(0)
