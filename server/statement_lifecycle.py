@@ -20,6 +20,12 @@ def operations(con):
         if s.get('kind')=='statement-delete':deleted[s['operation']]=s
         if s.get('kind')=='statement-restore':restored.add(s['restoresOperation'])
     return {k:v for k,v in deleted.items() if k not in restored}
+def same_position(a,b):
+    from .decision_import import FIELDS
+    from .statement_domain import FINANCE,amount
+    def values(r):
+        return [amount(r.get(k),k) if k in FINANCE else r.get(k) for k in FIELDS if k not in ('sourceId','site','date','document')]
+    return values(a)==values(b)
 def tombstone_match(con,site,row,opened=None):
     key=statement_key(site,row.get('date'),row.get('document'))
     for op in (operations(con) if opened is None else opened).values():
@@ -27,7 +33,7 @@ def tombstone_match(con,site,row,opened=None):
         if op['scope']=='statement':return op
         for item in op['items']:
             old=item['data']
-            if (row.get('sourceId') and row['sourceId'] in item.get('sourceAliases',[old.get('sourceId')])) or row.get('toolType')==old.get('toolType'):
+            if (row.get('sourceId') and row['sourceId'] in item.get('sourceAliases',[old.get('sourceId')])) or same_position(row,old):
                 return op
     return None
 def historical_rows(con,site=''):

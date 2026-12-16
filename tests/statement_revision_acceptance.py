@@ -97,7 +97,7 @@ def run(output):
    assert detail(key)['metrics']['cost']['value']=='400'
    assert manager.post('/api/writeoff-statements/'+key+'/remove',json={**p,'operationId':uuid4().hex}).status_code==409
    # New file and forced commit must not revive the removed position.
-   ident,j=upload(ksu,[source(toolType=row['toolType'],cost='201',residual='100',reimbursed='20')])
+   ident,j=upload(ksu,[source(document=row['document'],date=row['date'],toolType=row['toolType'],cost='201',residual='100',reimbursed='20')])
    assert not j['statementPlan']['ready'] and j['statementPlan']['counts'].get('deleted')==1
    assert ksu.post('/api/decision-imports/'+ident+'/commit').status_code==200
    assert wait(ksu,ident)['status']=='error'

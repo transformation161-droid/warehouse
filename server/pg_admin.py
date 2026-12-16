@@ -86,7 +86,7 @@ def grant_runtime(connection,role):
     if connection.execute("select to_regprocedure('ksu.site_passport_version()')").fetchone()[0] is not None:
         connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.site_passport_version() TO {}').format(ident))
     if connection.execute("select to_regprocedure('ksu.statement_access_version()')").fetchone()[0] is not None:
-        for function in ('statement_bindings()','statement_can_edit()','statement_is_owner()','statement_access_version()','statement_was_deleted(text,text)'):
+        for function in ('statement_bindings()','statement_can_edit()','statement_is_owner()','statement_access_version()','statement_was_deleted(text,text)','statement_row_identity(text)'):
             connection.execute(sql.SQL('GRANT EXECUTE ON FUNCTION ksu.'+function+' TO {}').format(ident))
     # A restored PR40 database includes this feature marker in pg_dump. The
     # restore path revokes PUBLIC function EXECUTE, then must restore the
