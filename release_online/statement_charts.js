@@ -26,7 +26,7 @@
    if(group==='reasons'&&key!=='delta')for(let q=1;q<4;q++)if(points[q-1]&&points[q])svg+=`<line x1="${points[q-1][0]}" y1="${points[q-1][1]}" x2="${points[q][0]}" y2="${points[q][1]}" stroke="${c}" stroke-width="2"${index?` stroke-dasharray="${index===1?'7 4':'2 4'}"`:''}/>`;
   });
   svg+='</svg>';
-  const accessible=`<table class="ws-sr-only"><caption>${esc(labels[key])} · ${year}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th>${esc(s.label)}</th>${s[key].map((v,q)=>`<td>${esc(fmt(v,key)+(v!=null&&s.partial?.[key]?.[q]?' · неполные данные':''))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const accessible=`<div class="ws-sr-only"><table role="table"><caption>${esc(labels[key])} · ${year}</caption><thead><tr><th>Серия</th>${xlabels.map(l=>`<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>${series.map(s=>`<tr><th>${esc(s.label)}</th>${s[key].map((v,q)=>`<td>${esc(fmt(v,key)+(v!=null&&s.partial?.[key]?.[q]?' · неполные данные':''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   return `<section class="card ws-chart" data-ws-chart="${key}"><h3>${esc(labels[key])}</h3>${svg}${accessible}</section>`;
  }
  function render(data,{group='sites',showValues=true,page=0}={}){

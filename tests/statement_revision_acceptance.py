@@ -192,7 +192,11 @@ def run(output):
      browser=pw.chromium.launch(headless=True);ctx=browser.new_context(viewport={'width':1366,'height':768})
      page=ctx.new_page();page.on('pageerror',lambda e:errors.append(e.stack or str(e)))
      def fit():
-      assert page.evaluate('()=>document.documentElement.scrollWidth<=innerWidth+1')
+      dimensions=page.evaluate("()=>({width:innerWidth,document:document.documentElement.scrollWidth,wide:Array.from(document.querySelectorAll('body *')).map(e=>({tag:e.tagName,cls:String(e.className),right:e.getBoundingClientRect().right,width:e.getBoundingClientRect().width})).filter(e=>e.right>innerWidth+2&&e.width>2).slice(0,20)})")
+      if dimensions['document']>dimensions['width']+1:
+       page.screenshot(path=str(out/'layout-failure.png'),full_page=True)
+       print('SYNTHETIC_SCREENSHOT layout-failure.png '+base64.b64encode((out/'layout-failure.png').read_bytes()).decode(),flush=True)
+      assert dimensions['document']<=dimensions['width']+1,dimensions
       assert page.evaluate("()=>Array.from(document.querySelectorAll('.ws-register-totals strong,.ws-position-table td.ws-number')).filter(e=>e.getBoundingClientRect().width).every(e=>e.scrollWidth<=e.clientWidth+2)")
      page.goto(origin);page.locator('input[name=username]').fill('manager');page.locator('input[name=password]').fill(accounts['manager']['password']);page.locator('button[type=submit]').click()
      expect(page.locator('[data-ws-overview-year]')).to_be_visible(timeout=20000)
