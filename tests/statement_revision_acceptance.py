@@ -249,6 +249,7 @@ def run(output):
       assert page.locator('.ws-sr-only tbody').first.locator('tr').count()==page.locator('.ws-legend span').count()
       fit()
       assert page.evaluate("""()=>Array.from(document.querySelectorAll('.ws-svg-value')).every(e=>{const r=e.getBoundingClientRect(),s=e.ownerSVGElement.getBoundingClientRect();return r.left>=s.left-1&&r.right<=s.right+1&&r.top>=s.top-1&&r.bottom<=s.bottom+1})""")
+     assert page.evaluate("""()=>Array.from(document.querySelectorAll('.ws-svg-value')).every(e=>{const a=e.getBoundingClientRect();return Array.from(e.ownerSVGElement.querySelectorAll('[data-ws-period]')).every(p=>{const b=p.getBoundingClientRect();return a.right<=b.left||a.left>=b.right||a.bottom<=b.top||a.top>=b.bottom})})""")
      page.locator('[data-ws-group=tools]').click()
      assert page.locator('.ws-legend span').count()>3
      page.locator('[data-ws-values]').uncheck();expect(page.locator('.ws-svg-value')).to_have_count(0)

@@ -7,7 +7,7 @@
  function color(group,label){const map=colors[group];if(!map.has(label))map.set(label,map.size<palette.length?palette[map.size]:`hsl(${(map.size*137.508)%360} 65% 35%)`);return map.get(label)}
  function marker(x,y,index,c){if(index%4===1)return `<rect x="${x-4}" y="${y-4}" width="8" height="8" fill="${c}"/>`;if(index%4===2)return `<path d="M${x},${y-5}l5,9h-10z" fill="${c}"/>`;if(index%4===3)return `<path d="M${x},${y-5}l5,5l-5,5l-5,-5z" fill="${c}"/>`;return `<circle cx="${x}" cy="${y}" r="4" fill="${c}"/>`}
  function chart(series,key,xlabels,group,show,year){
-  const mobile=typeof window.innerWidth==='number'&&window.innerWidth<760,width=mobile?340:series.length>6?1040:520,top=show?25+series.length*16:25,height=top+(mobile?280:380)+90,left=74,right=16,bottom=90,ph=height-top-bottom,part=(width-left-right)/4,bar=Math.min(18,part/(series.length+1));
+  const mobile=typeof window.innerWidth==='number'&&window.innerWidth<760,width=mobile?340:series.length>6?1040:520,top=show?(group==='reasons'&&key!=='delta'?25+series.length*16:100):25,height=top+(mobile?280:380)+130,left=74,right=16,bottom=130,ph=height-top-bottom,part=(width-left-right)/4,bar=Math.min(18,part/(series.length+1));
   const nums=series.flatMap(s=>s[key]).filter(v=>v!=null).map(Number),lo=Math.min(0,...nums),max=Math.max(0,...nums),hi=max===lo?lo+1:max,span=hi-lo;
   const y=v=>top+(hi-Number(v))/span*ph,zero=y(0);
   if(!(group==='reasons'&&key!=='delta')&&bar<12)return denseBars(series,key,xlabels,group,show,year,width);

@@ -526,6 +526,9 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
         if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
         [IO.File]::WriteAllText($bindings,(@{owner=$owner;editor=$editor}|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
     }
+    $selected=Get-Content -Raw -Encoding UTF8 $bindings|ConvertFrom-Json
+    $runtimeFile=Join-Path $Root 'runtime-writeoff-bindings.env'
+    [IO.File]::WriteAllText($runtimeFile,('KSU_WRITEOFF_OWNER_ID='+$selected.owner+[Environment]::NewLine+'KSU_WRITEOFF_EDITOR_ID='+$selected.editor+[Environment]::NewLine),(New-Object Text.UTF8Encoding($false)))
     $hash=(Get-FileHash $bindings).Hash
     if ($s.PSObject.Properties['financialBindingsHash'] -and $s.financialBindingsHash -cne $hash) { Fail-Release 'FINANCIAL_BINDINGS_CHANGED' }
     $op=if ($Upgrade) {'upgrade-statements'} else {'check-statements'}
