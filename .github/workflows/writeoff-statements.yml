@@ -1,0 +1,57 @@
+name: Writeoff statement register
+on:
+  push:
+    branches: [feat/writeoff-statements-register]
+  pull_request:
+    branches: [feat/release2-site-passports-ksu]
+permissions:
+  contents: read
+concurrency:
+  group: statements-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m compileall -q server tests
+      - name: JavaScript syntax
+        run: node --check release_online/writeoff_analytics.js && node --check release_online/statement_charts.js
+      - name: Chart category coverage and stable contrasting colors
+        run: node tests/statement_charts.test.cjs
+      - name: Changed calculations and write paths
+        run: python -m unittest -v tests.test_statement_domain tests.test_writeoff_statements
+      - name: Shared API, viewer, passport, visit-link and release guards
+        run: python -m unittest -v tests.test_api tests.test_viewer tests.test_site_passports tests.test_visit_link tests.test_release_tooling
+      - name: Preserve accepted drafts, visit linking, deployment and PostgreSQL policies
+        run: git diff --exit-code c2428c8b301c61112b9bb93f98204fd9c4ffaa65 HEAD -- tools/Invoke-OwnerRelease.ps1 tools/Invoke-ManagedPostgres.ps1 tools/Test-ManagedPostgresBackup.ps1 deploy/release_candidate/bundle.py release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py server/postgres offline
+
+  postgres-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Targeted PG17 financial permissions, reversible lifecycle and 1366/390 UI
+        run: python -u -m tests.statement_revision_acceptance --output "${{ runner.temp }}/statement-acceptance"
+      - name: Synthetic reports and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Statement-Register-Acceptance
+          path: ${{ runner.temp }}/statement-acceptance

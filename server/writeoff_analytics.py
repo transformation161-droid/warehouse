@@ -122,12 +122,12 @@ def iter_facts(db,actor,q,full=False):
     # previous grouped-head join rescanned 24k facts 720 times under RLS.
     # Every relation in this statement still uses the request actor's unchanged RLS.
     sql='''with version_metadata as materialized (
-      select intro.id,intro.document_id,intro.number as introduced_version,
+      select intro.id,intro.document_id,intro.number as introduced_version,intro.created_at as recorded_at,
         max(intro.number) over (partition by intro.document_id) as current_version,
         doc.label as document_label
       from decision_versions intro join decision_documents doc on doc.id=intro.document_id
     ), entry_metadata as materialized (
-      select e.record_id,e.document_id,meta.introduced_version,meta.current_version,meta.document_label
+      select e.record_id,e.document_id,meta.introduced_version,meta.current_version,meta.document_label,meta.recorded_at
       from decision_entries e join version_metadata meta on meta.id=e.version_id
     ), event_metadata as materialized (
       select document_id,summary_json,row_number() over(partition by document_id order by number desc) as rank
@@ -135,7 +135,7 @@ def iter_facts(db,actor,q,full=False):
     ), visible_sites as materialized (
       select id,json_extract(data,'$.name') as site_name from records where collection='sites'
     )
-    select d.id,d.site_id,d.sheet,d.source_row,d.file_sha,d.import_hash,e.document_id,
+    select d.id,d.author_id,d.site_id,d.sheet,d.source_row,d.file_sha,d.import_hash,e.document_id,e.recorded_at,
       e.introduced_version,e.current_version,e.document_label,
       s.site_name,event.summary_json as event_summary,'''+data+''' as data
       from decision_records d join entry_metadata e on e.record_id=d.id
