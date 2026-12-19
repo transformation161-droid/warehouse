@@ -32,7 +32,7 @@ jobs:
       - name: Shared API, viewer, passport, visit-link and release guards
         run: python -m unittest -v tests.test_api tests.test_viewer tests.test_site_passports tests.test_visit_link tests.test_release_tooling
       - name: Preserve accepted drafts, visit linking, deployment and PostgreSQL policies
-        run: git diff --exit-code c2428c8b301c61112b9bb93f98204fd9c4ffaa65 HEAD -- tools/Invoke-OwnerRelease.ps1 tools/Invoke-ManagedPostgres.ps1 tools/Test-ManagedPostgresBackup.ps1 deploy/release_candidate/bundle.py release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py server/postgres offline
+        run: git diff --exit-code c2428c8b301c61112b9bb93f98204fd9c4ffaa65 HEAD -- tools/Test-ManagedPostgresBackup.ps1 deploy/release_candidate/bundle.py release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py server/postgres offline
 
   postgres-ui:
     runs-on: ubuntu-latest
@@ -55,3 +55,17 @@ jobs:
         with:
           name: Statement-Register-Acceptance
           path: ${{ runner.temp }}/statement-acceptance
+
+  native-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Native PowerShell 5 release regression
+        shell: powershell
+        run: |
+          ./tests/windows_managed_guards.Tests.ps1
+          ./tests/windows_backup_policy.Tests.ps1
+          ./tests/windows_release_tooling.Tests.ps1

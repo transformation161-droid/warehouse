@@ -84,16 +84,38 @@ def apply(con,owner=None,editor=None):
     for f in ('statement_bindings()','statement_can_edit()','statement_is_owner()','statement_access_version()','statement_version_security()','statement_record_security()','statement_replacement_security()','statement_retirement_security()','statement_was_deleted(text,text)','statement_row_identity(text)'):
         con.execute('REVOKE ALL ON FUNCTION '+f+' FROM PUBLIC')
 def main():
+    import argparse
+    from pathlib import Path
     from .pg_transport import connect,validate_transport
     from .statement_access import binding
     from .pg_admin import grant_runtime,fingerprints
+    p=argparse.ArgumentParser()
+    p.add_argument('--check',action='store_true');p.add_argument('--bindings');p.add_argument('--output')
+    args=p.parse_args()
+    values=json.loads(Path(args.bindings).read_text()) if args.bindings else {'owner':binding('owner',True),'editor':binding('editor',True)}
+    if set(values)!={'owner','editor'} or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',v) for v in values.values()) or values['owner']==values['editor']:
+        raise SystemExit('PG_STATEMENT_BINDINGS_INVALID')
     dsn=os.environ['KSU_PG_ADMIN_DSN'];validate_transport(dsn)
     try:
         with connect(dsn) as con:
+            con.execute("set local search_path=ksu,pg_catalog")
             con.execute("set local lock_timeout='15s'");con.execute("set local statement_timeout='120s'")
-            before=fingerprints(con,True)
-            apply(con,binding('owner',True),binding('editor',True));grant_runtime(con,'ksu_runtime')
-            if fingerprints(con,True)!=before:raise ValueError('Business data changed')
-        print(json.dumps({'policy':1,'business_data_preserved':True}))
-    except Exception as error:raise SystemExit('Writeoff policy upgrade refused: '+type(error).__name__) from None
+            for k,role in [('owner','manager'),('editor','inspector')]:
+                if not con.execute('select 1 from users where id=%s and active=1 and role=%s',(values[k],role)).fetchone():raise ValueError('Binding role or activation mismatch')
+            for table in ('users','records','decision_records','decision_versions','decision_entries','decision_retirements','imports'):
+                con.execute('select 1 from '+table+' limit 0')
+            installed=bool(con.execute("select to_regprocedure('ksu.statement_access_version()')").fetchone()[0])
+            existing=con.execute("select statement_bindings()").fetchone()[0] if installed else None
+            if installed and any(existing.values()) and existing!=values:raise ValueError('Installed binding differs; explicit maintenance required')
+            if not args.check:
+                before=fingerprints(con,True)
+                apply(con,values['owner'],values['editor']);grant_runtime(con,'ksu_runtime')
+                if fingerprints(con,True)!=before:raise ValueError('Business data changed')
+                installed=True
+            report={'ready':True,'bindings_valid':True,'installed':installed,'business_data_preserved':True}
+        if args.output:Path(args.output).write_text(json.dumps(report)+'\n')
+        print(json.dumps(report))
+    except Exception as error:
+        state=getattr(error,'sqlstate',None)
+        raise SystemExit('PG_STATEMENT_REFUSED type='+type(error).__name__+' sqlstate='+(state if state and re.fullmatch('[A-Z0-9]{5}',state) else 'none')) from None
 if __name__=='__main__':main()
