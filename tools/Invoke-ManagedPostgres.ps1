@@ -1,7 +1,7 @@
 # Owner-local operations only; private env/CA/source files must never be in a Git checkout.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('bootstrap','template','probe','init-schema','init-production','migrate','verify','preflight','backup','restore','upgrade-sites','rollback-sites','check-sites','site-policy-state')][string]$Operation,
+    [Parameter(Mandatory=$true)][ValidateSet('bootstrap','template','probe','init-schema','init-production','migrate','verify','preflight','backup','restore','upgrade-sites','rollback-sites','check-sites','site-policy-state','check-statements','upgrade-statements','statement-accounts')][string]$Operation,
     [Parameter(Mandatory=$true)][string]$EnvFile,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [string]$Source='',
@@ -56,7 +56,7 @@ $target=[IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $target) { throw 'New private output directory required; no overwrite.' }
 $inputPath=''
 if ($Source) { $item=Get-Item -LiteralPath $Source;if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Regular private input file required.' };$inputPath=$item.FullName }
-if ($Operation -in @('bootstrap','init-production','migrate','verify','restore','upgrade-sites','rollback-sites') -and -not $inputPath) { throw 'Explicit private input file required.' }
+if ($Operation -in @('bootstrap','init-production','migrate','verify','restore','upgrade-sites','rollback-sites','check-statements','upgrade-statements') -and -not $inputPath) { throw 'Explicit private input file required.' }
 if ($Operation -eq 'migrate') {
     foreach ($suffix in @('-wal','-shm','-journal')) { if (Test-Path -LiteralPath ($inputPath+$suffix)) { throw 'Closed independent SQLite backup required.' } }
 }
@@ -108,6 +108,12 @@ $arguments=@('run','--pull','never','--name',$name,'--cpus','0.5','--memory','1g
     '--tmpfs','/tmp:rw,nosuid,nodev,size=32m','--cap-drop','ALL','--security-opt','no-new-privileges',
     '--env-file',$config,'-e','KSU_PG_MIGRATION_DIR=/work','-e','KSU_PG_RESTORE_DIR=/work','-e','TMPDIR=/work')
 $arguments+=$work;$arguments+=$inputMount;$arguments+=@('--mount',"type=bind,src=$configDirectory,dst=/config,readonly",'--entrypoint','python',$imageId,'-m','server.managed_pg');$arguments+=$operationArgs
+if ($Operation -in @('check-statements','upgrade-statements','statement-accounts')) {
+    $moduleIndex=[Array]::IndexOf($arguments,'server.managed_pg')
+    $arguments=$arguments[0..($moduleIndex-1)]+@('server.statement_policy','--bindings','/input/source','--output','/work/result/statement-policy.json')
+    if ($Operation -eq 'statement-accounts') { $arguments=$arguments[0..($moduleIndex-1)]+@('server.statement_policy','--accounts','--output','/work/result/accounts.json') }
+    if ($Operation -eq 'check-statements') { $arguments+='--check' }
+}
 $policyOperation=$Operation -in @('check-sites','site-policy-state','upgrade-sites','rollback-sites')
 if ($Operation -eq 'bootstrap') {
     # Only generated service passwords in private JSON; no credentials in argv/env of this shell.

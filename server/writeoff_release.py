@@ -21,7 +21,11 @@ def install(app,db,auth):
 
     @app.get('/api/writeoff-analytics/import-options')
     def options(request:Request):
-        actor=manager(request);aliases={}
+        actor=auth(request)
+        if not enabled():raise HTTPException(404,'Раздел не включён')
+        from .statement_access import require_edit
+        require_edit(db,actor)
+        aliases={}
         with db.connect(actor) as con:
             sites=[{'id':r['id'],'name':json.loads(r['data'])['name']} for r in con.execute("select id,data from records where collection='sites'")]
             ids={s['id'] for s in sites}

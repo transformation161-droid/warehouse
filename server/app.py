@@ -128,8 +128,9 @@ def create_app(path=None, origin=None, secure=None):
         if actor['role']=='viewer' and not getattr(db,'viewer_read_capable',True):
             fail('Для просмотра требуется явное обновление функций чтения на новой PostgreSQL-копии',403)
         if release_policy:release_policy.routes(request.url.path,request.method)
-        if os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')=='on' and request.url.path.startswith('/api/decision-imports') and actor['role']!='manager':
-            fail('Импорт списаний доступен только руководителю',403)
+        if os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')=='on' and request.url.path.startswith('/api/decision-imports'):
+            from .statement_access import require_edit
+            require_edit(db,actor)
         expected=[request.headers.get('X-KSU-Expected-User')]
         if request.url.path.startswith('/api/media/'):expected.append(request.query_params.get('expectedUser'))
         if any(value and value!=actor['id'] for value in expected):
@@ -676,19 +677,25 @@ def create_app(path=None, origin=None, secure=None):
     install_writeoff_analytics(app,db,auth)
     from .writeoff_release import install as install_writeoff_release
     install_writeoff_release(app,db,auth)
+    from .statement_lifecycle import install as install_lifecycle
+    install_lifecycle(app,db,auth)
+    from .writeoff_statements import install as install_statements
+    install_statements(app,db,auth)
+    from .statement_import import install as install_statement_import
+    install_statement_import(app,db,jobs,auth)
     from .visit_link import install as install_visit_link
     install_visit_link(app,db,auth)
     def make_asset(filename):
         def asset():
             if release_policy and filename in ('decisions.js','calendar.js'):return Response(status_code=404)
-            if release_policy and filename in ('writeoff_analytics.js','writeoff_charts.js','writeoff_charts.css','writeoff_statement.js') and os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')!='on':return Response(status_code=404)
+            if release_policy and filename in ('writeoff_analytics.js','writeoff_charts.js','writeoff_charts.css','writeoff_statement.js','statement_charts.js') and os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')!='on':return Response(status_code=404)
             if release_policy and filename=='index.html' and os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED','off')!='on':
                 html=(ROOT/'release_online/index.html').read_text()
-                for tag in ('<script src="writeoff_analytics.js" defer></script>','<script src="writeoff_charts.js" defer></script>','<script src="writeoff_statement.js" defer></script>','<link rel="stylesheet" href="writeoff_charts.css" />'):html=html.replace(tag,'')
+                for tag in ('<script src="writeoff_analytics.js" defer></script>','<script src="writeoff_charts.js" defer></script>','<script src="writeoff_statement.js" defer></script>','<script src="statement_charts.js" defer></script>','<link rel="stylesheet" href="writeoff_charts.css" />'):html=html.replace(tag,'')
                 return Response(html,media_type='text/html')
             return FileResponse(ROOT/'release_online'/filename if release_policy and (ROOT/'release_online'/filename).is_file() else ROOT/filename)
         return asset
-    for route,filename in [('/site_passports.js','release_online/site_passports.js'),('/visit_link.js','release_online/visit_link.js'),('/finding_drafts.js','release_online/finding_drafts.js'),('/checklists.js','release_online/checklists.js'),('/viewer.js','release_online/viewer.js'),('/assets/instrakt-logo.svg','assets/instrakt-logo.svg'),('/','index.html'),('/index.html','index.html'),('/app.js','app.js'),('/sync.js','sync.js'),('/decisions.js','decisions.js'),('/calendar.js','calendar.js'),('/writeoff_analytics.js','writeoff_analytics.js'),('/writeoff_charts.js','writeoff_charts.js'),('/writeoff_statement.js','writeoff_statement.js'),('/writeoff_charts.css','writeoff_charts.css'),('/inventory-count.js','inventory-count.js'),('/styles.css','styles.css')]:
+    for route,filename in [('/site_passports.js','release_online/site_passports.js'),('/visit_link.js','release_online/visit_link.js'),('/finding_drafts.js','release_online/finding_drafts.js'),('/checklists.js','release_online/checklists.js'),('/viewer.js','release_online/viewer.js'),('/assets/instrakt-logo.svg','assets/instrakt-logo.svg'),('/','index.html'),('/index.html','index.html'),('/app.js','app.js'),('/sync.js','sync.js'),('/decisions.js','decisions.js'),('/calendar.js','calendar.js'),('/statement_charts.js','statement_charts.js'),('/writeoff_analytics.js','writeoff_analytics.js'),('/writeoff_charts.js','writeoff_charts.js'),('/writeoff_statement.js','writeoff_statement.js'),('/writeoff_charts.css','writeoff_charts.css'),('/inventory-count.js','inventory-count.js'),('/styles.css','styles.css')]:
         app.add_api_route(route,make_asset(filename),methods=['GET'],include_in_schema=False)
     if release_policy:
         from .offline_release import install as install_release

@@ -18,8 +18,8 @@ from tests.managed_pg_environment import environment
 
 
 @contextmanager
-def pilot(origin='http://testserver'):
-    with environment(one_cluster=True) as pg:
+def pilot(origin='http://testserver',independent_restore=False):
+    with environment(one_cluster=not independent_restore) as pg:
         initialize(pg['source']['admin'],'ksu_runtime','ksu_backup')
         accounts={role:{'id':role,'username':role,'name':'ДЕМО · '+role,'role':role,'password':secrets.token_urlsafe(24)} for role in ('manager','inspector','viewer')}
         with psycopg.connect(pg['source']['admin'],row_factory=dict_row) as raw:

@@ -4,7 +4,7 @@ param(
     [ValidateSet('Prepare','Check','Upgrade','Backup','Status','Publish','Rollback')][string]$Action='Status',
     [string]$SourceDirectory='',
     [string]$ExpectedSha='',
-    [string]$ExpectedProductionSha='1f484d0a89d93d71f02134008dada42f7197207f',
+    [string]$ExpectedProductionSha='c2428c8b301c61112b9bb93f98204fd9c4ffaa65',
     [string]$Repository='C:\KSU\PR46-Delivery',
     [string]$Origin='https://instrakt-ksu-control-kiyanish.msk1.amvera.tech',
     [string]$BackupEnv='',
@@ -491,6 +491,7 @@ function Publish-Release($Root,$s) {
         $ready=Invoke-ReleasePolicyCheck $Root $s
         if ($ready.policy_state -ne 'installed') { Fail-Release 'SITE_POLICIES_NOT_INSTALLED_RUN_UPGRADE' }
     }
+    Invoke-ReleaseFinancialPolicy $Root $s -CheckInstalled
     $s.stage='publish';Save-ReleaseState $Root $s
     $delivery=Join-Path $Root 'delivery'
     if ((Invoke-ReleaseGit $delivery @('rev-parse','HEAD')).Text.Trim() -cne $s.commit) { Fail-Release 'DELIVERY_CHANGED' }
@@ -509,6 +510,48 @@ function Publish-Release($Root,$s) {
     Invoke-ReleaseGit $delivery @('push','origin',($s.commit+':refs/heads/master')) | Out-Null
     $s.published=$s.commit;Save-ReleaseState $Root $s
 }
+function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckInstalled) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'source/server/statement_policy.py'))) { return }
+    $bindings=Join-Path $Root 'writeoff-bindings.json'
+    if (-not (Test-Path -LiteralPath $bindings)) {
+        if ($Upgrade -or $CheckInstalled) { Fail-Release 'FINANCIAL_BINDINGS_PREPARE_FIRST' }
+        $listing=Join-Path $Root ('accounts-'+[Guid]::NewGuid().ToString('N'))
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','statement-accounts','-Role','admin','-EnvFile',$s.adminEnv,'-OutputDirectory',$listing,'-Image',$s.imageId)
+        $accounts=(Get-Content -Raw -Encoding UTF8 (Join-Path $listing 'accounts.json')|ConvertFrom-Json).accounts
+        $accounts | Select-Object id,name,role | Format-Table | Out-Host
+        $owner=Read-Host 'Permanent ID of active personal manager (owner)'
+        $editor=Read-Host 'Permanent ID of active authorized inspector'
+        if ($owner -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $editor -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $owner -ceq $editor) { Fail-Release 'FINANCIAL_BINDINGS_INVALID' }
+        if (-not @($accounts|Where-Object {$_.id -ceq $owner -and $_.role -eq 'manager'}).Count -or -not @($accounts|Where-Object {$_.id -ceq $editor -and $_.role -eq 'inspector'}).Count) { Fail-Release 'FINANCIAL_BINDING_ACCOUNT_MISMATCH' }
+        if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
+        [IO.File]::WriteAllText($bindings,(@{owner=$owner;editor=$editor}|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
+    }
+    if ((Get-Item -Force -LiteralPath $bindings).Attributes -band [IO.FileAttributes]::ReparsePoint) { Fail-Release 'REPARSE_PATH' }
+    $hash=(Get-FileHash $bindings).Hash
+    if ($s.PSObject.Properties['financialBindingsHash'] -and $s.financialBindingsHash -cne $hash) { Fail-Release 'FINANCIAL_BINDINGS_CHANGED' }
+    $selected=Get-Content -Raw -Encoding UTF8 $bindings|ConvertFrom-Json
+    $runtimeFile=Join-Path $Root 'runtime-writeoff-bindings.env'
+    if ((Test-Path -LiteralPath $runtimeFile) -and ((Get-Item -Force -LiteralPath $runtimeFile).Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail-Release 'REPARSE_PATH' }
+    [IO.File]::WriteAllText($runtimeFile,('KSU_WRITEOFF_OWNER_ID='+$selected.owner+[Environment]::NewLine+'KSU_WRITEOFF_EDITOR_ID='+$selected.editor+[Environment]::NewLine+'KSU_WRITEOFF_ANALYTICS_ENABLED=on'+[Environment]::NewLine),(New-Object Text.UTF8Encoding($false)))
+    $op=if ($Upgrade) {'upgrade-statements'} else {'check-statements'}
+    $output=Join-Path $Root ('financial-'+[Guid]::NewGuid().ToString('N'))
+    if ($Upgrade) { Assert-ReleaseBackupCurrent $Root $s }
+    Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$op,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$bindings,'-OutputDirectory',$output,'-Image',$s.imageId)
+    $report=Get-Content -Raw -Encoding UTF8 (Join-Path $output 'statement-policy.json')|ConvertFrom-Json
+    if (-not $report.ready -or -not $report.bindings_valid -or (($Upgrade -or $CheckInstalled) -and -not $report.installed)) { Fail-Release 'FINANCIAL_POLICY_NOT_READY' }
+    if (-not $s.PSObject.Properties['financialBindingsHash']) {$s|Add-Member -NotePropertyName financialBindingsHash -NotePropertyValue $hash}
+    Save-ReleaseState $Root $s
+}
+function Use-CodeOnlyRollback($s) {
+    return $s.oldBuild -ceq 'c2428c8b301c61112b9bb93f98204fd9c4ffaa65'
+}
+function Assert-RollbackPolicy($Root,$s) {
+    if (Use-CodeOnlyRollback $s) {
+        $ready=Invoke-ReleasePolicyCheck $Root $s
+        if ($ready.policy_state -ne 'installed') { Fail-Release 'ACCEPTED_SITE_POLICIES_MISSING' }
+        if ($s.published) { Invoke-ReleaseFinancialPolicy $Root $s -CheckInstalled } else { Invoke-ReleaseFinancialPolicy $Root $s }
+    } else { Set-ReleaseSitePolicy $Root $s -Rollback }
+}
 function Rollback-Release($Root,$s) {
     $s.stage='rollback';Save-ReleaseState $Root $s
     $delivery=Join-Path $Root 'delivery'
@@ -518,15 +561,16 @@ function Rollback-Release($Root,$s) {
     if ($remote -ceq $s.before -and -not $s.published) {
         # An upgrade can commit while subsequent publication is refused. Revert
         # only policies after the same backup/current-state gates; do not send code.
-        Set-ReleaseSitePolicy $Root $s -Rollback
-        Write-Host 'Unpublished release cancelled: previous policies verified; no code sent and no business rows restored.'
+        Assert-RollbackPolicy $Root $s
+        Ensure-ReleaseCurrentBackup $Root $s
+        Write-Host 'Unpublished release cancelled: accepted policies retained; no code sent and no business rows restored.'
         return
     }
     if ($remote -cne $s.commit) { Fail-Release 'REMOTE_ADVANCED' }
     Export-ReleaseTree $delivery $s.before (Join-Path $Root 'rollback-source') $s.oldBuild
     Set-ReleasePolicyFields $s
     if ($s.requiredSitePolicy -eq 1) {
-        Set-ReleaseSitePolicy $Root $s -Rollback
+        Assert-RollbackPolicy $Root $s
         $s.rollbackBackup=$s.backupPath;$s.rollbackBackupStartedAt=$s.backupStartedAt
         Save-ReleaseState $Root $s
     }
@@ -585,6 +629,13 @@ try {
         if (-not $SourceDirectory) { $SourceDirectory=Join-Path $PSScriptRoot '../app-source' }
         $SourceDirectory=[IO.Path]::GetFullPath($SourceDirectory)
         Test-ReleaseSource $SourceDirectory $ExpectedSha | Out-Null
+        if (-not (Test-Path -LiteralPath $Repository)) {
+            if (Test-Path -LiteralPath $preferences) {
+                $prior=(Get-Content -Raw -Encoding UTF8 $preferences|ConvertFrom-Json).workDirectory
+                if ($prior -and (Test-Path -LiteralPath (Join-Path $prior 'release-state.json'))) { $Repository=(Read-ReleaseState $prior).repository }
+            }
+            if (-not (Test-Path -LiteralPath $Repository)) { $Repository=Read-Host 'Existing local Amvera Git delivery directory' }
+        }
         Assert-ReleaseRemote $Repository
         Set-ReleaseAuthor $Repository
         if ((Invoke-ReleaseNative 'docker' @('info','--format','{{.OSType}}')).Text.Trim() -ne 'linux') { Fail-Release 'DOCKER_LINUX_REQUIRED' }
@@ -626,6 +677,7 @@ try {
         Prepare-ReleaseDelivery $WorkDirectory $saved
         Ensure-ReleaseImage $WorkDirectory $saved
         Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
+        Invoke-ReleaseFinancialPolicy $WorkDirectory $saved
         $saved.stage='prepared';Save-ReleaseState $WorkDirectory $saved
         New-PrivateReleaseDirectory (Split-Path -Parent $preferences)
         $prefs=[pscustomobject]@{backupEnv=$BackupEnv;workDirectory=$WorkDirectory}
@@ -642,6 +694,7 @@ try {
         }
         if ($Action -eq 'Check') {
             Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
+            Invoke-ReleaseFinancialPolicy $WorkDirectory $saved
         } elseif ($Action -eq 'Status') {
             Write-Host ('Source: '+$saved.sha+'; delivery: '+$saved.commit+'; image: '+$saved.imageId)
             Write-Host ('Backup started: '+$saved.backupStartedAt+'; restore verified: '+$saved.verifiedAt)
@@ -654,6 +707,7 @@ try {
             if ($Action -eq 'Upgrade') {
                 Invoke-ReleasePolicyCheck $WorkDirectory $saved -Full | Out-Null
                 Set-ReleaseSitePolicy $WorkDirectory $saved
+                Invoke-ReleaseFinancialPolicy $WorkDirectory $saved -Upgrade
                 Write-Host 'POLICIES VERIFIED: no code published. Confirm publication separately.'
             } elseif ($Action -eq 'Backup') {
                 Backup-Release $WorkDirectory $saved -Refresh:$RefreshBackup

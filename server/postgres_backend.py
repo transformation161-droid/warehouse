@@ -76,6 +76,9 @@ class PostgresDatabase:
                 raise ValueError('Site passport access-policy upgrade required; runtime never changes policies')
             if con.execute('select site_passport_version()').fetchone()[0]!=1:
                 raise ValueError('Unsupported site passport policy version')
+            if os.getenv('KSU_WRITEOFF_ANALYTICS_ENABLED')=='on':
+                if con.execute("select to_regprocedure('ksu.statement_access_version()')").fetchone()[0] is None:raise ValueError('Writeoff access-policy upgrade required; runtime never changes policies')
+                if con.execute('select statement_access_version()').fetchone()[0]!=1:raise ValueError('Unsupported writeoff policy')
             if os.getenv('KSU_INVENTORY_PLAN_ENABLED')=='on' and con.execute(
                 "select to_regprocedure('ksu.inventory_count_version()')").fetchone()[0] is None:
                 raise ValueError('Inventory plan RLS migration is required before activation')

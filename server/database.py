@@ -255,6 +255,8 @@ class Database:
             row=con.execute('select role from users where id=? and active=1',(actor['id'],)).fetchone()
             return row[0] if row else ''
         con.create_function('actor_role',0,active_role)
+        from .statement_access import binding
+        con.create_function('statement_can_edit',0,lambda:active_role()=='manager' or active_role()=='inspector' and bool(binding('editor')) and actor['id']==binding('editor'))
         if actor and active_role()=='viewer':
             denied={getattr(sqlite3,key) for key in dir(sqlite3) if key.startswith(('SQLITE_CREATE_','SQLITE_DROP_'))}
             denied.update({sqlite3.SQLITE_INSERT,sqlite3.SQLITE_UPDATE,sqlite3.SQLITE_DELETE,sqlite3.SQLITE_ALTER_TABLE,sqlite3.SQLITE_ATTACH,sqlite3.SQLITE_DETACH,sqlite3.SQLITE_PRAGMA})
