@@ -516,6 +516,10 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
     $bindings=Join-Path $Root 'writeoff-bindings.json'
     if (-not (Test-Path -LiteralPath $bindings)) {
         if ($Upgrade -or $CheckInstalled) { Fail-Release 'FINANCIAL_BINDINGS_PREPARE_FIRST' }
+        $listing=Join-Path $Root ('accounts-'+[Guid]::NewGuid().ToString('N'))
+        Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','statement-accounts','-Role','admin','-EnvFile',$s.adminEnv,'-OutputDirectory',$listing,'-Image',$s.imageId)
+        $accounts=(Get-Content -Raw -Encoding UTF8 (Join-Path $listing 'accounts.json')|ConvertFrom-Json).accounts
+        $accounts | Select-Object id,name,role | Format-Table | Out-Host
         $owner=Read-Host 'Permanent ID of active personal manager (owner)'
         $editor=Read-Host 'Permanent ID of active authorized inspector'
         if ($owner -cnotmatch '^[A-Za-z0-9_-]{1,128}($s) {
@@ -606,6 +610,13 @@ try {
         if (-not $SourceDirectory) { $SourceDirectory=Join-Path $PSScriptRoot '../app-source' }
         $SourceDirectory=[IO.Path]::GetFullPath($SourceDirectory)
         Test-ReleaseSource $SourceDirectory $ExpectedSha | Out-Null
+        if (-not (Test-Path -LiteralPath $Repository)) {
+            if (Test-Path -LiteralPath $preferences) {
+                $prior=(Get-Content -Raw -Encoding UTF8 $preferences|ConvertFrom-Json).workDirectory
+                if ($prior -and (Test-Path -LiteralPath (Join-Path $prior 'release-state.json'))) { $Repository=(Read-ReleaseState $prior).repository }
+            }
+            if (-not (Test-Path -LiteralPath $Repository)) { $Repository=Read-Host 'Existing local Amvera Git delivery directory' }
+        }
         Assert-ReleaseRemote $Repository
         Set-ReleaseAuthor $Repository
         if ((Invoke-ReleaseNative 'docker' @('info','--format','{{.OSType}}')).Text.Trim() -ne 'linux') { Fail-Release 'DOCKER_LINUX_REQUIRED' }
@@ -897,6 +908,7 @@ try {
 if ($LibraryOnly) { return }
 Invoke-OwnerReleaseMain
  -or $owner -ceq $editor) { Fail-Release 'FINANCIAL_BINDINGS_INVALID' }
+        if (-not @($accounts|Where-Object {$_.id -ceq $owner -and $_.role -eq 'manager'}).Count -or -not @($accounts|Where-Object {$_.id -ceq $editor -and $_.role -eq 'inspector'}).Count) { Fail-Release 'FINANCIAL_BINDING_ACCOUNT_MISMATCH' }
         if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
         [IO.File]::WriteAllText($bindings,(@{owner=$owner;editor=$editor}|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
     }

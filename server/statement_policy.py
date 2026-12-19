@@ -90,8 +90,19 @@ def main():
     from .statement_access import binding
     from .pg_admin import grant_runtime,fingerprints
     p=argparse.ArgumentParser()
-    p.add_argument('--check',action='store_true');p.add_argument('--bindings');p.add_argument('--output')
+    p.add_argument('--accounts',action='store_true');p.add_argument('--check',action='store_true');p.add_argument('--bindings');p.add_argument('--output')
     args=p.parse_args()
+    if args.accounts:
+        dsn=os.environ['KSU_PG_ADMIN_DSN'];validate_transport(dsn)
+        try:
+            with connect(dsn) as con:
+                if not con.execute("select pg_has_role(current_user,nspowner,'USAGE') and has_schema_privilege('ksu','CREATE') from pg_namespace where nspname='ksu'").fetchone()[0]:raise PermissionError()
+                rows=con.execute("select id,name,role from ksu.users where active=1 and role in ('manager','inspector') order by role,id").fetchall()
+            if not args.output:raise ValueError()
+            Path(args.output).write_text(json.dumps({'accounts':[dict(zip(('id','name','role'),r)) for r in rows]}))
+            print('{"accounts_saved_privately":true}')
+            return
+        except Exception as error:raise SystemExit('PG_STATEMENT_ACCOUNTS_REFUSED type='+type(error).__name__) from None
     values=json.loads(Path(args.bindings).read_text()) if args.bindings else {'owner':binding('owner',True),'editor':binding('editor',True)}
     if set(values)!={'owner','editor'} or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',v) for v in values.values()) or values['owner']==values['editor']:
         raise SystemExit('PG_STATEMENT_BINDINGS_INVALID')
@@ -100,6 +111,7 @@ def main():
         with connect(dsn) as con:
             con.execute("set local search_path=ksu,pg_catalog")
             con.execute("set local lock_timeout='15s'");con.execute("set local statement_timeout='120s'")
+            if not con.execute("select pg_has_role(current_user,nspowner,'USAGE') and has_schema_privilege('ksu','CREATE') from pg_namespace where nspname='ksu'").fetchone()[0]:raise PermissionError('Schema administration required')
             for k,role in [('owner','manager'),('editor','inspector')]:
                 if not con.execute('select 1 from users where id=%s and active=1 and role=%s',(values[k],role)).fetchone():raise ValueError('Binding role or activation mismatch')
             for table in ('users','records','decision_records','decision_versions','decision_entries','decision_retirements','imports'):
@@ -107,11 +119,12 @@ def main():
             installed=bool(con.execute("select to_regprocedure('ksu.statement_access_version()')").fetchone()[0])
             existing=con.execute("select statement_bindings()").fetchone()[0] if installed else None
             if installed and any(existing.values()) and existing!=values:raise ValueError('Installed binding differs; explicit maintenance required')
-            if not args.check:
+            if not args.check and not (installed and existing==values):
                 before=fingerprints(con,True)
                 apply(con,values['owner'],values['editor']);grant_runtime(con,'ksu_runtime')
                 if fingerprints(con,True)!=before:raise ValueError('Business data changed')
                 installed=True
+            if args.check:installed=installed and existing==values
             report={'ready':True,'bindings_valid':True,'installed':installed,'business_data_preserved':True}
         if args.output:Path(args.output).write_text(json.dumps(report)+'\n')
         print(json.dumps(report))
