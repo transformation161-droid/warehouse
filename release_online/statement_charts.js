@@ -36,12 +36,12 @@
  }
 
  function denseBars(series,key,periods,group,show,year,width){
-  const left=74,right=58,row=34,gap=38,block=series.length*row+gap,height=block*4+32,plot=width-left-right;
+  const left=74,right=58,row=34,gap=38,block=series.length*row+gap,height=block*4+50,plot=width-left-right;
   const nums=series.flatMap(s=>s[key]).filter(v=>v!=null).map(Number),lo=Math.min(0,...nums),hi=Math.max(0,...nums),span=hi-lo||1,x=v=>left+(Number(v)-lo)/span*plot;
   let svg='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+esc(labels[key])+'">';
   periods.forEach((period,q)=>{
-   const start=q*block+25;svg+='<text data-ws-period="'+q+'" x="10" y="'+start+'" font-size="13">'+esc(period)+'</text>';
-   for(let t=0;t<5;t++){const v=lo+span*t/4,xx=x(v);svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+(start+2)+'" y2="'+(start+series.length*row+8)+'" stroke="#e4ebf2"/><text x="'+xx+'" y="'+(start-8)+'" text-anchor="middle" font-size="9">'+esc(fmt(v,key,true))+'</text>';}
+   const start=q*block+40;svg+='<text data-ws-period="'+q+'" x="10" y="'+start+'" font-size="13">'+esc(period)+'</text>';
+   for(let t=0;t<5;t++){const v=lo+span*t/4,xx=x(v);svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+(start+2)+'" y2="'+(start+series.length*row+8)+'" stroke="#e4ebf2"/><text x="'+xx+'" y="'+(start-20)+'" text-anchor="middle" font-size="9">'+esc(fmt(v,key,true))+'</text>';}
    series.forEach((s,i)=>{const v=s[key][q],yy=start+i*row+20,c=color(group,s.label);
     svg+='<line x1="'+x(0)+'" x2="'+x(0)+'" y1="'+(yy-16)+'" y2="'+(yy+10)+'" stroke="#697c8e"/>';
     if(v==null){svg+='<text x="'+x(0)+'" y="'+yy+'" font-size="11" fill="'+c+'">—</text>';return}
