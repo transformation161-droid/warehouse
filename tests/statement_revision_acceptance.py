@@ -228,7 +228,7 @@ def run(output):
      expect(page.locator('#ws-position-dialog [data-ws-source-field=comment]')).to_contain_text('Подробный комментарий.')
      page.locator('#ws-position-dialog [data-ws-source-field=comment]').scroll_into_view_if_needed()
      assert page.locator('[data-wo-action=position-remove]').evaluate('(e)=>e.getBoundingClientRect().bottom<=innerHeight')
-     page.screenshot(path=str(out/'02-position-owner.png'),full_page=True)
+     page.screenshot(path=str(out/'02-position-owner.png'))
      page.locator('[data-wo-action=position-edit]').click()
      page.locator('[data-ws-field=decision]').fill('ДЕМО · Обновлённое решение\nhttps://bitrix.example.invalid/tasks/99')
      page.locator('[data-ws-field=comment]').fill('ДЕМО · Исправленный комментарий\nВторая строка')
