@@ -63,3 +63,8 @@
 .ws-chart-grid.ws-chart-wide{grid-template-columns:minmax(0,1fr)}.ws-legend{flex-wrap:wrap;gap:12px}.ws-legend span{overflow-wrap:anywhere;max-width:100%}
 #ws-position-dialog .ws-details-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#ws-position-dialog [data-ws-source-field=decision],#ws-position-dialog [data-ws-source-field=comment]{grid-column:1/-1}
 @media(max-width:760px){#ws-position-dialog .ws-details-grid{grid-template-columns:minmax(0,1fr)}.ws-position-summary{margin-top:8px}}
+
+.modal:has(#ws-position-dialog){display:flex;flex-direction:column;overflow:hidden}
+.modal:has(#ws-position-dialog) .modal-body{overflow-y:auto;min-height:0}
+.modal:has(#ws-position-dialog) .modal-head,.modal:has(#ws-position-dialog) .modal-footer{flex-shrink:0}
+.ws-position-table tbody tr.ws-position-open:not(:has(+.ws-position-summary)) td{border-bottom:1px solid #eef2f6;padding-bottom:14px}
