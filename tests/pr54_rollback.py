@@ -1,5 +1,5 @@
 """Actual PG17 data/policy preservation and PowerShell code-only rollback against LOCAL Git."""
-import argparse,json,os,shutil,subprocess,sys,time
+import argparse,json,os,shutil,subprocess,sys,time,re
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -19,8 +19,24 @@ def command(*args,cwd=None,env=None):
     return subprocess.check_output(args,cwd=cwd,env=env,stderr=subprocess.STDOUT,text=True).strip()
 def run(output):
     root=Path(output).resolve();root.mkdir()
+    export(BASE,root/'old-source','postgresql')
     with pilot(independent_restore=True) as (app,accounts,pg):
-        with psycopg.connect(pg['source']['admin']) as con:apply(con,'manager','inspector')
+        bindings=root/'bindings.json';bindings.write_text(json.dumps({'owner':'manager','editor':'inspector'}))
+        # Restore accepted legacy guards in the DISPOSABLE database only.
+        namespace={};exec((root/'old-source/server/decision_version_schema.py').read_text(),namespace)
+        with psycopg.connect(pg['source']['admin']) as con:
+            con.execute('set local search_path=ksu,pg_catalog')
+            con.execute("alter policy imports_read on imports using(actor_role()='manager' or actor_id=ksu.actor_id())")
+            for name,args in [('statement_bindings',''),('statement_can_edit',''),('statement_is_owner',''),('statement_access_version',''),('statement_version_security',''),('statement_record_security',''),('statement_replacement_security',''),('statement_retirement_security',''),('statement_was_deleted','text,text'),('statement_row_identity','text')]:
+                con.execute('drop function if exists '+name+'('+args+') cascade')
+            definitions=namespace['schema'](True)
+            for table in ('decision_documents','decision_versions','decision_entries','decision_retirements'):
+                guard=re.search(r'CREATE FUNCTION '+table+r'_guard\(\).*?\$\$;',definitions,re.S).group(0).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION',1)
+                con.execute(guard)
+        env=dict(os.environ,KSU_PG_ADMIN_DSN=pg['source']['admin'])
+        command(sys.executable,'-m','server.statement_policy','--bindings',str(bindings),'--output',str(root/'upgrade.json'),env=env)
+        command(sys.executable,'-m','server.statement_policy','--bindings',str(bindings),'--output',str(root/'resume.json'),env=env)
+        assert json.loads((root/'upgrade.json').read_text())['installed']
         with TestClient(app,headers={'Origin':'http://testserver'}) as client:
             response=client.post('/api/login',json={'username':'manager','password':accounts['manager']['password']})
             client.headers['X-CSRF-Token']=response.json()['csrf']
@@ -39,7 +55,6 @@ def run(output):
             assert proof['verified'] and len(proof['tables'])==16 and proof['tables']==package['tables']
         proofpath=root/'restore.json';proofpath.write_text(json.dumps(proof))
         work=root/'work';work.mkdir()
-        export(BASE,root/'old-source','postgresql')
         sha=command('git','rev-parse','HEAD');export(sha,work/'source','postgresql')
         remote=root/'remote.git';command('git','init','--bare',str(remote))
         delivery=work/'delivery';shutil.copytree(root/'old-source',delivery)

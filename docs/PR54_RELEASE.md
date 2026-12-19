@@ -6,7 +6,6 @@ Production base: c2428c8b301c61112b9bb93f98204fd9c4ffaa65. Точный SHA ка
 До окна обновления:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\owner-tools\Invoke-OwnerRelease.ps1 -Action Prepare
-powershell -NoProfile -ExecutionPolicy Bypass -File .\owner-tools\Invoke-OwnerRelease.ps1 -Action Check
 ```
 
 Prepare проверит production SHA, PostgreSQL, Docker/Linux, административные/backup-подключения и права, исходники/старый код, локальные инструменты и политики паспортов без изменения БД. Используются ранее выбранные приватные backup.env/admin.env. Если прежний каталог Amvera Git не найден, укажите его один раз; программа проверяет remote.

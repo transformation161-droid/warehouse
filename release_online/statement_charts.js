@@ -22,7 +22,7 @@
     const center=left+part*(q+.5),x=group==='reasons'&&key!=='delta'?center:center+(index-(series.length-1)/2)*bar;
     if(v==null){points.push(null);return}const yy=y(v);points.push([x,yy]);
     if(show){const line=group==='reasons'&&key!=='delta';let ly=yy+(Number(v)<0?16:-9),lx=x;
-     if(line){while(occupied.some(p=>Math.abs(p.x-lx)<65&&Math.abs(p.y-ly)<14))ly-=15;ly=Math.max(12,ly);occupied.push({x:lx,y:ly});annotations+=`<line x1="${x}" y1="${yy}" x2="${lx}" y2="${ly+3}" stroke="${c}" stroke-width=".7"/>`;}
+     if(line){while(occupied.some(p=>Math.abs(p.x-lx)<54&&Math.abs(p.y-ly)<14))ly-=15;ly=Math.max(12,ly);occupied.push({x:lx,y:ly});annotations+=`<line x1="${x}" y1="${yy}" x2="${lx}" y2="${ly+3}" stroke="${c}" stroke-width=".7"/>`;}
      annotations+=`<text class="ws-svg-value" data-value="${v}" data-point-y="${yy}" x="${lx}" y="${ly}" font-size="${line?10:11}" text-anchor="${line?'middle':'start'}"${line?'':` transform="rotate(${Number(v)<0?65:-65} ${lx} ${ly})"`} style="fill:${c}">${esc(fmt(v,key,true)+(s.partial?.[key]?.[q]?' *':''))}</text>`;
     }
     if(group==='reasons'&&key!=='delta')svg+=marker(x,yy,index,c);
@@ -41,6 +41,7 @@
   let svg='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+esc(labels[key])+'">';
   periods.forEach((period,q)=>{
    const start=q*block+25;svg+='<text data-ws-period="'+q+'" x="10" y="'+start+'" font-size="13">'+esc(period)+'</text>';
+   for(let t=0;t<5;t++){const v=lo+span*t/4,xx=x(v);svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+(start+2)+'" y2="'+(start+series.length*row+8)+'" stroke="#e4ebf2"/><text x="'+xx+'" y="'+(start-8)+'" text-anchor="middle" font-size="9">'+esc(fmt(v,key,true))+'</text>';}
    series.forEach((s,i)=>{const v=s[key][q],yy=start+i*row+20,c=color(group,s.label);
     svg+='<line x1="'+x(0)+'" x2="'+x(0)+'" y1="'+(yy-16)+'" y2="'+(yy+10)+'" stroke="#697c8e"/>';
     if(v==null){svg+='<text x="'+x(0)+'" y="'+yy+'" font-size="11" fill="'+c+'">—</text>';return}
