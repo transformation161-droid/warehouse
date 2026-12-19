@@ -105,8 +105,11 @@ function detailView(w,d){
  function positionAttributes(r){return ' tabindex="0" role="button" aria-label="Открыть позицию: '+attr(r.toolType)+'" data-ws-position="'+attr(r.id)+'" data-ws-position-open="'+attr(r.id)+'"'}
  function positionListRow(r){return '<tr class="ws-position-open"'+positionAttributes(r)+'><td><strong>'+esc(r.toolType)+'</strong><small>'+esc(r.reason||'')+'</small></td>'+Object.keys(SHORT_METRICS).map(k=>'<td class="ws-number">'+format(r[k],k)+'</td>').join('')+'</tr>'+(positionSummary(r)?'<tr class="ws-position-summary" data-ws-position-open="'+attr(r.id)+'"><td colspan="6">'+positionSummary(r)+'</td></tr>':'')}
  function positionMobile(r){return '<article class="card ws-position-open"'+positionAttributes(r)+'><h3>'+esc(r.toolType)+'</h3><p>'+esc(r.reason||'')+'</p><dl class="ws-card-totals">'+Object.entries(SHORT_METRICS).map(([k,l])=>'<div><dt>'+esc(l)+'</dt><dd>'+format(r[k],k)+'</dd></div>').join('')+'</dl>'+(positionSummary(r)?'<div class="ws-position-summary">'+positionSummary(r)+'</div>':'')+'</article>'}
- function positionDialog(row){
-  if(!row)return;state.positionId=row.id;state.positionSourceId=row.sourceId;state.positionScroll=scrollY;
+ async function positionDialog(row){
+  if(!row)return;
+  const account=identity();let caps;try{caps=await request('/api/writeoff-statements/capabilities')}catch(error){toast(error.message,true);return}
+  if(account!==identity())return;
+  state.cache.set(identity()+'|'+db.revision+'|/api/writeoff-statements/capabilities',caps);state.positionId=row.id;state.positionSourceId=row.sourceId;state.positionScroll=scrollY;
   const order=['toolType','quantity','cost','residual','reason','responsible','investigation','decision','reimbursable','reimbursed','comment','decisionType','caseCategory','sourceId','date','site','document'];
   openModal('<div id="ws-position-dialog"><dl class="ws-details-grid">'+order.map(k=>'<div data-ws-source-field="'+k+'"><dt>'+esc(FIELDS[k])+'</dt><dd class="ws-long-text">'+(['decision','comment'].includes(k)?window.WriteoffStatement.text(row[k]):Object.hasOwn(SHORT_METRICS,k)?format(row[k],k):esc(row[k]??'—'))+'</dd></div>').join('')+'<div><dt>Источник / автор / время</dt><dd>'+esc(row.origin)+' · '+esc(row.authorId||'')+' · '+esc(row.recordedAt||'')+'</dd></div></dl></div>','Позиция ведомости','Все исходные поля сохранены',true,(manager()?btn('Изменить','position-edit'):'')+(isOwner()?btn('Удалить строку','position-remove'):'')+btn('Закрыть','position-close'));
  }
