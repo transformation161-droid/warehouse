@@ -80,19 +80,37 @@ function registry(w,d){
  return `<section class="card section-gap" id="ws-register"><h3 class="card-title">Реестр списаний по инвентаризациям</h3><p class="card-subtitle">${d.statementCount} ведомостей · ${esc(d.registerScope)}</p><div class="ws-register-rows">${d.rows.map(r=>`<article class="ws-ledger-row" tabindex="0" data-ws-open="${r.id}"><div class="ws-reg-head"><div><strong>${esc(fmtDate(r.date))}</strong><small>${r.reportPeriods.map(esc).join(', ')||'—'}${r.periodMismatch?' · отличается от даты акта':''}</small></div><div>${w.site?'':`<div class="ws-reg-site">${esc(r.siteName)}</div>`}<button class="link" data-ws-open="${r.id}">${esc(r.document)}</button><small>${r.matchingRows} совпало / ${r.rowCount} позиций${r.reviewRows?` · ${r.reviewRows} требует сверки`:''}</small></div>${isOwner()?`<details class="ws-menu" data-ws-no-open><summary>Действия</summary><div>${btn('Удалить ведомость','remove-statement',`data-ws-statement="${r.id}"`)}</div></details>`:''}</div><div class="ws-register-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div data-ws-total="${k}"><small>${esc(l)}</small><strong>${metricCell(r.metrics,k)}</strong></div>`).join('')}</div></article>`).join('')}</div>${paging(d.page,d.limit,d.total)}</section>`;
 }
 function graphView(w,d){
- const count=d.graphs.groups[w.group]?.series.length||0,groups=window.WriteoffStatementCharts.layout(d.graphs,w.group),pages=Math.max(1,groups.length);w.seriesPage=Math.min(w.seriesPage||0,pages-1);const offset=groups.slice(0,w.seriesPage).reduce((n,p)=>n+p.length,0),shown=groups[w.seriesPage]?.length||0;
- return `<section class="section-gap" id="ws-graphs"><div class="ws-graph-toolbar"><div class="tab-line">${[['sites','Стоимость и количество'],['tools','Типы инструмента'],['reasons','Причины списания']].map(([k,l])=>`<button class="${w.group===k?'active':''}" data-ws-group="${k}">${esc(l)}</button>`).join('')}</div><div class="field"><label>Отчётный год</label><select data-ws-filter="graphYear">${[...new Set([...d.reportYears,d.graphYear])].sort().map(y=>option(y,y,d.graphYear)).join('')}</select></div><label class="small"><input type="checkbox" data-ws-values${w.showValues?' checked':''}> Показывать значения</label></div><div class="ws-series-paging">${btn('Предыдущие серии','series-page',`data-ws-step="-1"${!w.seriesPage?' disabled':''}`)}<span>Серии ${Math.min(offset+1,count)}–${offset+shown} из ${count} · группа ${w.seriesPage+1} из ${pages}</span>${btn('Следующие серии','series-page',`data-ws-step="1"${w.seriesPage+1>=pages?' disabled':''}`)}</div><p class="small muted">— нет данных · 0 подтверждён данными · * неполные данные. ${esc(d.graphScope)}.</p><details class="small"><summary>Правила расчёта и выгрузки</summary><p>Сначала квартальные суммы, затем разницы. Итог года — IV − I. Для разницы нужны оба периода. Выгрузка реестра содержит полные ведомости; выгрузка ведомости учитывает переключатель совпадений. Листание серий сохраняет полный год и не меняет итог.</p>${w.filters.reportPeriod?'<p>Выбран один квартал. Для сравнения откройте весь год.</p>':''}</details>${window.WriteoffStatementCharts.render(d.graphs,{group:w.group,showValues:w.showValues,page:w.seriesPage})}</section>`;
+ return `<section class="section-gap" id="ws-graphs"><div class="ws-graph-toolbar"><div class="tab-line">${[['sites','Стоимость и количество'],['tools','Типы инструмента'],['reasons','Причины списания']].map(([k,l])=>`<button class="${w.group===k?'active':''}" data-ws-group="${k}">${esc(l)}</button>`).join('')}</div><div class="field"><label>Отчётный год</label><select data-ws-filter="graphYear">${[...new Set([...d.reportYears,d.graphYear])].sort().map(y=>option(y,y,d.graphYear)).join('')}</select></div><label class="small"><input type="checkbox" data-ws-values${w.showValues?' checked':''}> Показывать значения</label></div><p class="small muted">— нет данных · 0 подтверждён данными · * неполные данные. ${esc(d.graphScope)}.</p><details class="small"><summary>Правила расчёта и выгрузки</summary><p>Сначала квартальные суммы, затем разницы. Итог года — IV − I. Для разницы нужны оба периода. Выгрузка реестра содержит полные ведомости; выгрузка ведомости учитывает переключатель совпадений. Все серии выбранного отбора показаны одновременно.</p>${w.filters.reportPeriod?'<p>Выбран один квартал. Для сравнения откройте весь год.</p>':''}</details>${window.WriteoffStatementCharts.render(d.graphs,{group:w.group,showValues:w.showValues})}</section>`;
 }
 
 function detailView(w,d){
- const text=(v,k)=>['decision','comment'].includes(k)?window.WriteoffStatement.text(v):esc(v??'—');
- const extra=r=>`<dl class="ws-details-grid">${Object.entries(FIELDS).map(([k,l])=>`<div data-ws-source-field="${k}"><dt>${esc(l)}</dt><dd class="ws-long-text">${text(r[k],k)}</dd></div>`).join('')}<div><dt>Источник / автор / время</dt><dd>${esc(r.origin)} · ${esc(r.authorId||'')} · ${esc(r.recordedAt||'')}</dd></div></dl>`;
- const actions=r=>`${manager()?btn('Изменить','edit',`data-ws-id="${r.id}"`):''}${isOwner()?`<details class="ws-menu" data-ws-no-open><summary>Действия</summary><div>${btn('Удалить строку','remove-row',`data-ws-id="${r.id}"`)}</div></details>`:''}`;
  return `${heading('Ведомость списаний','',btn('Назад к реестру','back')+(manager()?btn('Добавить строку','add','',true):'')+(isOwner()?`<details class="ws-menu"><summary>Действия ведомости</summary><div>${btn('Удалить ведомость','remove-statement',`data-ws-statement="${d.id}"`)}</div></details>`:''))}
  <section class="card"><div class="ws-statement-header"><div><small>Объект</small><strong>${esc(d.siteName)}</strong></div><div><small>Акт</small><strong>${esc(d.document)}</strong></div><div><small>Дата инвентаризации</small><strong>${esc(fmtDate(d.date))}</strong></div><div><small>Отчётный квартал</small><strong>${d.reportPeriods.map(esc).join(', ')}</strong></div></div>${d.periodMismatch?'<p class="notice warn">Дата акта и отчётный квартал различаются; оба значения сохранены.</p>':''}<div class="ws-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div><small>${esc(l)}</small><strong>${metricCell(d.metrics,k)}</strong></div>`).join('')}</div>${d.reviewRows?`<p class="notice warn">${d.reviewRows} позиций требует сверки. ${btn('Показать позиции для сверки','review-rows')}</p>`:''}<div class="actions-row"><label><input type="checkbox" data-ws-matches${w.matchesOnly?' checked':''}> Только совпавшие позиции (${d.matchingRows})</label>${btn('Ведомость XLSX','export-detail','data-ws-ext="xlsx"')}${btn('CSV','export-detail','data-ws-ext="csv"')}${btn('История версий','history')}</div><p class="small muted">Выгрузка: ${esc(d.exportScope)} · все страницы · все 17 исходных полей</p></section>
- <section class="card section-gap"><div class="ws-position-wrap"><table class="table ws-position-table"><colgroup><col style="width:23%"><col style="width:7%">${'<col style="width:14%">'.repeat(4)}<col style="width:14%"></colgroup><thead><tr><th>Инструмент / причина</th>${Object.values(SHORT_METRICS).map(l=>`<th>${esc(l)}</th>`).join('')}<th>Действия</th></tr></thead><tbody>${d.rows.map(r=>`<tr data-ws-position="${r.id}"><td><strong>${esc(r.toolType)}</strong><small>${esc(r.reason||'Причина не указана')}</small>${r.review?.length?`<small class="ws-incomplete">${r.review.map(esc).join('; ')}</small>`:''}${btn(w.openRows?.has(r.id)?'Скрыть подробности':'Подробности','toggle-row',`data-ws-id="${r.id}"`)}</td>${Object.keys(SHORT_METRICS).map(k=>`<td class="ws-number">${format(r[k],k)}</td>`).join('')}<td class="ws-row-actions">${actions(r)}</td></tr>${w.openRows?.has(r.id)?`<tr class="ws-detail-row"><td colspan="7">${extra(r)}</td></tr>`:''}`).join('')}</tbody></table></div>
- <div class="ws-position-cards">${d.rows.map(r=>`<article class="card" data-ws-position="${r.id}"><h3>${esc(r.toolType)}</h3><p>${esc(r.reason||'Причина не указана')}</p><dl class="ws-card-totals">${Object.entries(SHORT_METRICS).map(([k,l])=>`<div><dt>${esc(l)}</dt><dd>${format(r[k],k)}</dd></div>`).join('')}</dl><div class="actions-row">${actions(r)}</div><details><summary>Подробности позиции · все исходные поля</summary>${extra(r)}</details></article>`).join('')}</div>${paging(d.page,d.limit,d.totalRows,'detail-page')}</section>`;
+ <section class="card section-gap"><div class="ws-position-wrap"><table class="table ws-position-table"><colgroup><col style="width:28%"><col style="width:8%">${'<col style="width:16%">'.repeat(4)}</colgroup><thead><tr>${['Инструмент / причина','Кол-во','Первонач., ₽','Остаточн., ₽','К возмещ., ₽','Возмещено, ₽'].map(l=>'<th>'+esc(l)+'</th>').join('')}</tr></thead><tbody>${d.rows.map(r=>positionListRow(r)).join('')}</tbody></table></div><div class="ws-position-cards">${d.rows.map(r=>positionMobile(r)).join('')}</div>${paging(d.page,d.limit,d.totalRows,'detail-page')}</section>`;
 }
+
+
+ function positionLinks(r){
+  const found=[];for(const raw of String((r.decision||'')+'\n'+(r.comment||'')).match(/https?:\/\/[^\s<>"']+/g)||[]){
+   try{const u=new URL(raw.replace(/[),.;]+$/,''));if(!['http:','https:'].includes(u.protocol)||u.username||u.password)continue;
+    if(!found.some(x=>x.href===u.href))found.push({href:u.href,label:/bitrix/i.test(u.hostname)&&/tasks|task\/|taskId/i.test(u.pathname+u.search)?'Задача Битрикс24':u.hostname});
+   }catch{}
+  }return found;
+ }
+ function positionSummary(r){
+  const comment=String(r.comment||'').replace(/https?:\/\/[^\s<>"']+/g,'').trim(),status=String(r.investigation||'').trim();
+  const tone=/^(завершено|закрыто|расследование завершено)$/i.test(status)?'success':/^(в работе|в процессе|расследуется)$/i.test(status)?'progress':'neutral';
+  return [status?'<span class="ws-status '+tone+'">'+esc(status)+'</span>':'',...positionLinks(r).map(l=>'<a href="'+attr(l.href)+'" target="_blank" rel="noopener noreferrer">'+esc(l.label)+'</a>'),comment?'<span class="ws-comment-preview">'+esc(comment.length>160?comment.slice(0,160)+'…':comment)+'</span>':''].filter(Boolean).join('<span aria-hidden="true"> · </span>');
+ }
+ function positionAttributes(r){return ' tabindex="0" role="button" aria-label="Открыть позицию: '+attr(r.toolType)+'" data-ws-position="'+attr(r.id)+'" data-ws-position-open="'+attr(r.id)+'"'}
+ function positionListRow(r){return '<tr class="ws-position-open"'+positionAttributes(r)+'><td><strong>'+esc(r.toolType)+'</strong><small>'+esc(r.reason||'')+'</small></td>'+Object.keys(SHORT_METRICS).map(k=>'<td class="ws-number">'+format(r[k],k)+'</td>').join('')+'</tr>'+(positionSummary(r)?'<tr class="ws-position-summary" data-ws-position-open="'+attr(r.id)+'"><td colspan="6">'+positionSummary(r)+'</td></tr>':'')}
+ function positionMobile(r){return '<article class="card ws-position-open"'+positionAttributes(r)+'><h3>'+esc(r.toolType)+'</h3><p>'+esc(r.reason||'')+'</p><dl class="ws-card-totals">'+Object.entries(SHORT_METRICS).map(([k,l])=>'<div><dt>'+esc(l)+'</dt><dd>'+format(r[k],k)+'</dd></div>').join('')+'</dl>'+(positionSummary(r)?'<div class="ws-position-summary">'+positionSummary(r)+'</div>':'')+'</article>'}
+ function positionDialog(row){
+  if(!row)return;state.positionId=row.id;state.positionSourceId=row.sourceId;state.positionScroll=scrollY;
+  const order=['toolType','quantity','cost','residual','reason','responsible','investigation','decision','reimbursable','reimbursed','comment','decisionType','caseCategory','sourceId','date','site','document'];
+  openModal('<div id="ws-position-dialog"><h2>Позиция ведомости</h2><dl class="ws-details-grid">'+order.map(k=>'<div data-ws-source-field="'+k+'"><dt>'+esc(FIELDS[k])+'</dt><dd class="ws-long-text">'+(['decision','comment'].includes(k)?window.WriteoffStatement.text(row[k]):esc(row[k]??'—'))+'</dd></div>').join('')+'<div><dt>Источник / автор / время</dt><dd>'+esc(row.origin)+' · '+esc(row.authorId||'')+' · '+esc(row.recordedAt||'')+'</dd></div></dl><div class="actions-row">'+(manager()?btn('Изменить','position-edit'):'')+(isOwner()?btn('Удалить строку','position-remove'):'')+btn('Закрыть','position-close')+'</div></div>');
+ }
+
  function panel(site=''){
   const w=workspace(site),{data:d,error}=dataset(w);
   if(w.selected)return d?detailView(w,d):heading('Ведомость списаний','',btn('Назад к реестру','back'))+`<section class="card${error?' notice warn':''}">${error?esc(error):'Открываем ведомость…'}</section>`;
@@ -200,7 +218,7 @@ function detailView(w,d){
   for(const el of document.querySelectorAll('#ws-editor fieldset'))el.disabled=true;
   try{
    const result=await post('/api/writeoff-statements'+(e.statementId?'/'+e.statementId:''),e.payload);
-   const w=current();w.selected=result.id;w.detailPage=1;state.editor=null;closeModal();await changed();toast('Ведомость сохранена. Итоги и графики обновлены.');
+   const w=current();w.selected=result.id;state.editor=null;closeModal();await changed();if(e.recordId&&state.positionId){const fresh=await request('/api/writeoff-statements/'+w.selected+'?'+params(w,true));positionDialog(fresh.rows.find(r=>r.sourceId===state.positionSourceId));}toast('Ведомость сохранена. Итоги и графики обновлены.');
   }catch(error){
    if([409,422,403,404].includes(error.status)){e.frozen=false;e.payload=null;e.operationId=crypto.randomUUID().replaceAll('-','');for(const el of document.querySelectorAll('.ws-edit-row'))el.disabled=false;const headerFields=document.querySelector('#ws-editor>fieldset');if(headerFields)headerFields.disabled=!!e.statementId&&!e.periodChoice;}
    let message=esc(error.message);
@@ -330,7 +348,7 @@ async function historyDialog(id){
  function openStatement(w,id){w.scroll=scrollY;w.selected=id;w.detailPage=1;w.matchesOnly=false;reload();scrollTo(0,0)}
  let narrowCharts=innerWidth<760;
  window.addEventListener('resize',()=>{const narrow=innerWidth<760;if(narrow===narrowCharts)return;narrowCharts=narrow;if(allowed()&&!ui.modal&&['reports','sites'].includes(ui.page)&&current().tab==='graphs')render()});
- document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('article[data-ws-open]')){openStatement(current(),e.target.dataset.wsOpen)}});
+ document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-ws-position-open]')){e.preventDefault();positionDialog(dataset(current()).data.rows.find(r=>r.id===e.target.dataset.wsPositionOpen));return}if(e.key==='Enter'&&e.target.matches('article[data-ws-open]')){openStatement(current(),e.target.dataset.wsOpen)}});
  document.addEventListener('submit',e=>{if(e.target.id==='ws-editor'||e.target.id==='ws-filters'){e.preventDefault();if(e.target.id==='ws-editor')saveEditor().catch(x=>toast(x.message,true));else{const w=current();for(const el of e.target.querySelectorAll('[data-ws-filter]'))w.filters[el.dataset.wsFilter]=el.value;w.page=1;reload()}}});
  document.addEventListener('input',e=>{
   if(!state.editor||!e.target.closest('#ws-editor'))return;
@@ -353,7 +371,9 @@ async function historyDialog(id){
   }
  });
  document.addEventListener('click',e=>{
-  if(!allowed())return;const w=current(),target=e.target.closest('[data-wo-action],[data-ws-open],[data-ws-tab],[data-ws-group],[data-ws-other],[data-ws-overview],[data-ws-review]');
+  if(!allowed())return;const w=current(),position=e.target.closest('[data-ws-position-open]');
+  if(position&&!e.target.closest('a,button,input,select,textarea,summary')&&!getSelection()?.toString()){positionDialog(dataset(w).data.rows.find(r=>r.id===position.dataset.wsPositionOpen));return}
+  const target=e.target.closest('[data-wo-action],[data-ws-open],[data-ws-tab],[data-ws-group],[data-ws-other],[data-ws-overview],[data-ws-review]');
   if(!target)return;
   if(e.target.closest('[data-ws-no-open]')&&!target.dataset.woAction)return;
   if(target.dataset.wsOther!=null){state.other=target.dataset.wsOther==='1';render();return}
@@ -367,6 +387,9 @@ async function historyDialog(id){
   if(action==='save-editor'){saveEditor().catch(x=>toast(x.message,true));return}
   if(action==='create'){openEditor(w);return}
   if(action==='add'){openEditor(w);return}
+  if(action==='position-close'){state.positionId=null;closeModal();scrollTo(0,state.positionScroll||0);return}
+  if(action==='position-edit'){openEditor(w,dataset(w).data.rows.find(r=>r.id===state.positionId));return}
+  if(action==='position-remove'){exclusive(()=>removalDialog(w.selected,state.positionId));return}
   if(action==='edit'){openEditor(w,dataset(w).data.rows.find(r=>r.id===target.dataset.wsId));return}
   if(action==='cancel-edit'){if(!state.busy&&confirm('Закрыть форму без сохранения введённых позиций?')){state.editor=null;closeModal()}return}
   if(action==='more-edit-row'){captureEditor();state.editor.rows.push({decisionType:'Списание',quantity:'',cost:'',toolType:''});renderEditor();return}

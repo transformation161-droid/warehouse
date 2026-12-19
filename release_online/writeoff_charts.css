@@ -54,3 +54,12 @@
 @media(min-width:761px) and (max-width:1100px){.ws-chart-grid{grid-template-columns:1fr}}
 
 .ws-position-table .ws-menu,.ws-position-table .ws-menu[open]{min-width:0;max-width:100%}.ws-position-table .ws-menu>summary{white-space:normal}
+
+/* PR54: one accessible position card; all graph series, no paging. */
+.ws-position-open{cursor:pointer}.ws-position-open:hover{background:#f0f6fc}.ws-position-open:focus-visible{outline:3px solid #2878c6;outline-offset:-3px}
+.ws-position-table tbody tr.ws-position-open td{border-bottom:0;padding-bottom:8px}
+.ws-position-table .ws-position-summary td{padding-top:0;padding-bottom:14px;white-space:normal;overflow-wrap:anywhere}
+.ws-position-summary{font-size:13px;color:#516477;line-height:1.6}.ws-position-summary a{font-weight:600}.ws-status{border-radius:5px;padding:2px 6px;background:#edf1f5;color:#465363}.ws-status.progress{background:#e7f1fc;color:#175d98}.ws-status.success{background:#e4f5ec;color:#236747}
+.ws-chart-grid.ws-chart-wide{grid-template-columns:minmax(0,1fr)}.ws-legend{flex-wrap:wrap;gap:12px}.ws-legend span{overflow-wrap:anywhere;max-width:100%}
+#ws-position-dialog .ws-details-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#ws-position-dialog [data-ws-source-field=decision],#ws-position-dialog [data-ws-source-field=comment]{grid-column:1/-1}
+@media(max-width:760px){#ws-position-dialog .ws-details-grid{grid-template-columns:minmax(0,1fr)}.ws-position-summary{margin-top:8px}}
