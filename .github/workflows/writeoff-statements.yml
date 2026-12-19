@@ -1,13 +1,11 @@
 name: Writeoff statement register
 on:
-  push:
-    branches: [feat/writeoff-statements-register]
   pull_request:
     branches: [feat/release2-site-passports-ksu]
 permissions:
   contents: read
 concurrency:
-  group: statements-${{ github.head_ref || github.ref_name }}
+  group: statements-pr54-release-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
   contracts:

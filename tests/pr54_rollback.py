@@ -37,6 +37,8 @@ def run(output):
         command(sys.executable,'-m','server.statement_policy','--bindings',str(bindings),'--output',str(root/'upgrade.json'),env=env)
         command(sys.executable,'-m','server.statement_policy','--bindings',str(bindings),'--output',str(root/'resume.json'),env=env)
         assert json.loads((root/'upgrade.json').read_text())['installed']
+        command(sys.executable,'-m','server.statement_policy','--accounts','--output',str(root/'accounts.json'),env=env)
+        assert {a['id'] for a in json.loads((root/'accounts.json').read_text())['accounts']}=={'manager','inspector'}
         with TestClient(app,headers={'Origin':'http://testserver'}) as client:
             response=client.post('/api/login',json={'username':'manager','password':accounts['manager']['password']})
             client.headers['X-CSRF-Token']=response.json()['csrf']
