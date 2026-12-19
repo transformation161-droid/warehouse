@@ -108,7 +108,7 @@ function detailView(w,d){
  function positionDialog(row){
   if(!row)return;state.positionId=row.id;state.positionSourceId=row.sourceId;state.positionScroll=scrollY;
   const order=['toolType','quantity','cost','residual','reason','responsible','investigation','decision','reimbursable','reimbursed','comment','decisionType','caseCategory','sourceId','date','site','document'];
-  openModal('<div id="ws-position-dialog"><h2>Позиция ведомости</h2><dl class="ws-details-grid">'+order.map(k=>'<div data-ws-source-field="'+k+'"><dt>'+esc(FIELDS[k])+'</dt><dd class="ws-long-text">'+(['decision','comment'].includes(k)?window.WriteoffStatement.text(row[k]):esc(row[k]??'—'))+'</dd></div>').join('')+'<div><dt>Источник / автор / время</dt><dd>'+esc(row.origin)+' · '+esc(row.authorId||'')+' · '+esc(row.recordedAt||'')+'</dd></div></dl><div class="actions-row">'+(manager()?btn('Изменить','position-edit'):'')+(isOwner()?btn('Удалить строку','position-remove'):'')+btn('Закрыть','position-close')+'</div></div>');
+  openModal('<div id="ws-position-dialog"><h2>Позиция ведомости</h2><dl class="ws-details-grid">'+order.map(k=>'<div data-ws-source-field="'+k+'"><dt>'+esc(FIELDS[k])+'</dt><dd class="ws-long-text">'+(['decision','comment'].includes(k)?window.WriteoffStatement.text(row[k]):esc(row[k]??'—'))+'</dd></div>').join('')+'<div><dt>Источник / автор / время</dt><dd>'+esc(row.origin)+' · '+esc(row.authorId||'')+' · '+esc(row.recordedAt||'')+'</dd></div></dl></div>','Позиция ведомости','Все исходные поля сохранены',true,(manager()?btn('Изменить','position-edit'):'')+(isOwner()?btn('Удалить строку','position-remove'):'')+btn('Закрыть','position-close'));
  }
 
  function panel(site=''){
