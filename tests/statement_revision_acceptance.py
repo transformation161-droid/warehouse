@@ -182,7 +182,7 @@ def run(output):
     save_record(con,accounts['manager'],'sites','s1',data,r['version'])
    keys=[]
    for q in range(1,5):
-    rows=[line(toolType='ДЕМО · '+name,quantity=str(i+1),cost='1234567.89',residual='765432.10',
+    rows=[line(toolType='ДЕМО · '+name,quantity=str(i+1),cost='1234567.89',residual=['765432.10','0','500000.01','300000.01'][q-1],
        reimbursable='654321.09',reimbursed='543210.98',reason=['Недостача','Износ','Повреждение'][i%3],
        decision='ДЕМО · Решение\nhttps://bitrix.example.invalid/tasks/42',comment='ДЕМО · Первая строка\nВторая строка',responsible='ДЕМО · МОЛ') for i,name in enumerate(('Перфоратор','Генератор','Лазерный нивелир','Компрессор','Шуруповёрт','Пила'))]
     rows[-1].update(decision='',comment='',investigation='')
@@ -248,6 +248,7 @@ def run(output):
       assert page.locator('[data-wo-action=series-page]').count()==0
       assert page.locator('.ws-sr-only tbody').first.locator('tr').count()==page.locator('.ws-legend span').count()
       fit()
+      assert page.evaluate("""()=>Array.from(document.querySelectorAll('.ws-svg-value')).every(e=>{const r=e.getBoundingClientRect(),s=e.ownerSVGElement.getBoundingClientRect();return r.left>=s.left-1&&r.right<=s.right+1&&r.top>=s.top-1&&r.bottom<=s.bottom+1})""")
      page.locator('[data-ws-group=tools]').click()
      assert page.locator('.ws-legend span').count()>3
      page.locator('[data-ws-values]').uncheck();expect(page.locator('.ws-svg-value')).to_have_count(0)
@@ -256,6 +257,7 @@ def run(output):
      page.set_viewport_size({'width':390,'height':844})
      page.wait_for_function("()=>{const s=document.querySelector('[data-ws-chart] svg');return s&&s.viewBox.baseVal.width===340}")
      fit()
+     page.screenshot(path=str(out/'04-graphs-mobile.png'),full_page=True)
      page.locator('[data-ws-tab=register]').click()
      page.locator('button[data-ws-open="'+keys[-1]+'"]').click()
      expect(page.locator('.ws-position-cards')).to_be_visible();fit()
@@ -283,7 +285,7 @@ def run(output):
   finally:
    for c in clients.values():c.__exit__(None,None,None)
  (out/'report.json').write_text(json.dumps({'complete':True,'synthetic_only':True,'production_accessed':False,'checks':checks,'errors':errors},indent=2))
- for name in ('01-statement.png','02-position-owner.png','03-all-series.png'):
+ for name in ('01-statement.png','02-position-owner.png','03-all-series.png','04-graphs-mobile.png'):
   print('SYNTHETIC_SCREENSHOT '+name+' '+base64.b64encode((out/name).read_bytes()).decode(),flush=True)
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--output',required=True);run(p.parse_args().output)

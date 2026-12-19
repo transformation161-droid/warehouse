@@ -10,6 +10,7 @@ for(const group of ['sites','tools','reasons']){
  assert.equal((html.match(/data-ws-period=/g)||[]).length,16);
  assert.equal((html.match(/<i style="background:/g)||[]).length,37);
  assert.equal((html.match(/class="ws-svg-value"/g)||[]).length,37*11);
+ if(group!=='reasons')for(const m of html.matchAll(/class="ws-svg-value" data-value="([^"]+)" data-point-y="([^"]+)" x="[^"]+" y="([^"]+)"/g)){assert(Number(m[1])<0?Number(m[3])>Number(m[2]):Number(m[3])<Number(m[2]));}
  assert(!html.includes('ws-values'));assert(!html.includes('series-page'));
  const subset={...data,groups:{[group]:{series:[rows[12],rows[24]]}}};
  const filtered=api.render(subset,{group});
