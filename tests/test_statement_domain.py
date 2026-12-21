@@ -1,14 +1,26 @@
 """Small invented arithmetic, independent of any company workbook."""
 import unittest
-from server.statement_domain import metrics, graphs, statement_key
+from server.statement_domain import metrics, graphs, statement_key, calendar_period
 
 def row(**values):
+    if values.get('reportPeriod') and 'date' not in values:
+        y,q=values['reportPeriod'].split('-Q');values['date']=f'{y}-{(int(q)-1)*3+1:02d}-03'
     return {'date':'2031-04-03','document':'ДЕМО · Акт-A','siteId':'synthetic-a','siteName':'ДЕМО · Север',
             'decisionType':'Списание','toolType':'ДЕМО · Дрель','reason':'Недостача',
             'quantity':'2','cost':'70','residual':'30','reimbursable':'9','reimbursed':'11',
             'reportPeriod':'2031-Q2',**values}
 
 class Calculations(unittest.TestCase):
+    def test_calendar_source_and_invalid_dates_preserve_original_values(self):
+        value=row(date='2026-11-30',reportPeriod='2021-Q1')
+        original=dict(value)
+        self.assertEqual(calendar_period(value['date']),'2026-Q4')
+        self.assertTrue(graphs([value],2026)['groups']['sites']['series'])
+        self.assertFalse(graphs([value],2021)['groups']['sites']['series'])
+        self.assertEqual(value,original)
+        for invalid in (None,'','2026-02-30','2026-99-30',2026,'2026-W12-1'):
+            self.assertEqual(calendar_period(invalid),'')
+            
     def test_key_uses_site_original_date_and_trimmed_act_only(self):
         a=statement_key('a','2031-04-03',' A ')
         self.assertEqual(a,statement_key('a','2031-04-03','A'))

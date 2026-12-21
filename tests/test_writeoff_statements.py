@@ -109,7 +109,7 @@ class Statements(unittest.TestCase):
         self.assertEqual(d['rows'][0]['metrics']['cost']['value'],'90')
         self.assertEqual(d['graphMetrics']['cost']['value'],'70')
         self.assertEqual(self.detail(key,toolType='ДЕМО · Дрель')['totalRows'],2)
-        self.assertEqual(self.detail(key,toolType='ДЕМО · Дрель',matchesOnly='true')['totalRows'],1)
+        self.assertEqual(self.detail(key,toolType='ДЕМО · Дрель',matchesOnly='true')['totalRows'],2)
 
     def test_manual_then_excel_unchanged_changed_new_and_same_file_preserve_manual(self):
         key,_=self.create()
@@ -172,7 +172,7 @@ class Statements(unittest.TestCase):
         self.edit(key,{'comment':'ДЕМО · Уточнение периода'},
                   header=self.header(reportPeriod='2031-Q3'))
         after=self.detail(key)
-        self.assertEqual(after['reportPeriods'],['2031-Q2','2031-Q3'])
-        self.assertTrue(after['periodMismatch'])
+        self.assertEqual(after['reportPeriods'],['2031-Q2'])
+        self.assertFalse(after['periodMismatch'])
         self.assertEqual(self.register()['total'],1)
         self.assertEqual(after['metrics']['cost']['value'],before['metrics']['cost']['value'])

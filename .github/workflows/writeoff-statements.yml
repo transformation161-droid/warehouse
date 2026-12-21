@@ -1,11 +1,11 @@
 name: Writeoff statement register
 on:
   pull_request:
-    branches: [feat/release2-site-passports-ksu]
+    branches: [feat/writeoff-statements-register]
 permissions:
   contents: read
 concurrency:
-  group: statements-pr54-release-${{ github.head_ref || github.ref_name }}
+  group: statements-pr55-release-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
   contracts:
@@ -32,6 +32,18 @@ jobs:
       - name: Preserve accepted drafts, visit linking, deployment and PostgreSQL policies
         run: git diff --exit-code c2428c8b301c61112b9bb93f98204fd9c4ffaa65 HEAD -- tools/Test-ManagedPostgresBackup.ps1 deploy/release_candidate/bundle.py release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py server/postgres offline
 
+      - name: Financial SQL and trusted access remain identical to accepted PR54
+        run: |
+          python - <<'PY'
+          import ast,subprocess
+          from pathlib import Path
+          base='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2'
+          def policy(text):
+              return next(ast.literal_eval(n.value) for n in ast.parse(text).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='POLICY' for t in n.targets))
+          assert policy(Path('server/statement_policy.py').read_text())==policy(subprocess.check_output(['git','show',base+':server/statement_policy.py'],text=True))
+          subprocess.run(['git','diff','--exit-code',base,'HEAD','--','server/statement_access.py','server/postgres','server/statement_lifecycle.py'],check=True)
+          PY
+
   postgres-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -46,7 +58,7 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
       - name: Targeted PG17 financial permissions, reversible lifecycle and 1366/390 UI
-        run: python -u -m tests.statement_revision_acceptance --output "${{ runner.temp }}/statement-acceptance"
+        run: python -u -m tests.pr55_acceptance --output "${{ runner.temp }}/statement-acceptance"
       - name: Synthetic reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -98,31 +110,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Record owner-confirmed base; live health deferred until Amvera recovery
+        run: echo "Expected production dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2; live health unverified due provider Kubernetes outage; protected Prepare/Publish checks remain mandatory."
       - name: Exact source/tooling kit; no deployment
         run: |
           python - <<'PY'
           import hashlib,json,os,shutil,subprocess
           from pathlib import Path
           from deploy.release_candidate.bundle import export,verify
-          root=Path(os.environ['RUNNER_TEMP'])/'PR54-Owner-Release';root.mkdir()
+          root=Path(os.environ['RUNNER_TEMP'])/'PR55-Owner-Release';root.mkdir()
           sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
           export(sha,root/'app-source','postgresql')
           tools=root/'owner-tools';tools.mkdir()
           for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
               shutil.copyfile(Path('tools')/name,tools/name)
-          shutil.copyfile('docs/PR54_RELEASE.md',root/'README-RU.md')
-          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'c2428c8b301c61112b9bb93f98204fd9c4ffaa65','production_updated':False,'corporate_data_included':False},indent=2)+'\n')
+          shutil.copyfile('docs/PR55_RELEASE.md',root/'README-RU.md')
+          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2','production_updated':False,'corporate_data_included':False,'live_health_verified':False,'require_live_health_before_release':True,'health_deferred_reason':'Owner confirmed Amvera Kubernetes scheduling outage; verify after provider recovery'},indent=2)+'\n')
           assert verify(root/'app-source')==sha
           (root/'tooling-sha256.json').write_text(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: PR54-Owner-Release
-          path: ${{ runner.temp }}/PR54-Owner-Release/
+          name: PR55-Owner-Release
+          path: ${{ runner.temp }}/PR55-Owner-Release/
           include-hidden-files: true
       - uses: actions/download-artifact@v4
         with:
-          name: PR54-Owner-Release
+          name: PR55-Owner-Release
           path: ${{ runner.temp }}/downloaded-kit
       - name: Verify downloaded bytes
         run: |

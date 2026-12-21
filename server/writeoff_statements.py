@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 from openpyxl import Workbook
 
 from .database import now
@@ -21,7 +21,7 @@ from .decision_import import FIELDS, normalize
 from .service import accessible
 from .reports import safe_cell
 from .writeoff_analytics import Query as LegacyQuery, iter_facts
-from .statement_domain import FINANCE, LABELS, canonical, digest, statement_key, metrics, graphs, review_reasons
+from .statement_domain import FINANCE, LABELS, canonical, digest, statement_key, metrics, graphs, review_reasons, calendar_period
 
 class Query(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -45,7 +45,15 @@ class Query(BaseModel):
     graphYear: int | None = Field(default=None, ge=1900, le=2200)
     page: int = Field(default=1, ge=1, le=1000000)
     limit: int = Field(default=25, ge=1, le=100)
-    matchesOnly: bool = False
+    matchesOnly: bool = False  # legacy input ignored
+    reviewOnly: bool = False
+    targetSite: str = Field(default='',max_length=120)
+    targetDate: str = Field(default='',max_length=10)
+    targetDocument: str = Field(default='',max_length=500)
+
+    @field_validator('site')
+    @classmethod
+    def all_sites(cls,value):return '' if value=='all' else value
 
     @model_validator(mode='after')
     def valid(self):
@@ -60,7 +68,12 @@ class Header(BaseModel):
     siteId: str = Field(min_length=1, max_length=80)
     date: date
     document: str = Field(min_length=1, max_length=500)
-    reportPeriod: str = Field(pattern=r'^[0-9]{4}-Q[1-4]$')
+    reportPeriod: str = Field(default='',max_length=20)
+
+    @model_validator(mode='after')
+    def calendar(self):
+        self.reportPeriod=calendar_period(self.date.isoformat())
+        return self
 
 class Write(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -90,9 +103,9 @@ def authorized(db, con, actor, site):
         raise HTTPException(404, 'Объект не найден или недоступен')
     return json.loads(row['data'])['name']
 
-def rows_for(db, actor, site=''):
+def rows_for(db, actor, site='', target=None):
     result = []
-    for fact in iter_facts(db, actor, LegacyQuery(site=site), full=True):
+    for fact in iter_facts(db, actor, LegacyQuery(site=site), full=True, target=target):
         row = dict(fact['data'])
         row.update(id=fact['id'], siteId=fact['site_id'], siteName=fact['site_name'],
                    documentId=fact['document_id'], currentVersion=fact['current_version'],
@@ -101,21 +114,26 @@ def rows_for(db, actor, site=''):
                    legacyDate=fact.get('inventory_day').isoformat() if fact.get('inventory_day') else None,
                    legacyDateMethod=fact.get('inventoryDateMethod'),
                    authorId=fact.get('author_id'), recordedAt=fact.get('recorded_at'))
+        row['sourceReportPeriod']=row.get('reportPeriod')
+        row['reportPeriod']=calendar_period(row.get('date'))
+        if not row['reportPeriod']:row['invalidDate']=True
         row['statementId'] = statement_key(row['siteId'], row.get('date'), row.get('document'))
         row['review'] = review_reasons(row)
+        if row.get('invalidDate'):row['review'].append('Некорректная или отсутствующая дата акта: требуется сверка')
         if row.get('legacyDateMethod') != 'Дата акта':
             row['review'].append('Историческое уточнение/исключение даты: требуется сверка')
         result.append(row)
     return result
 
 def header_matches(row, q):
-    day = row.get('date') or ''
+    day = row.get('date') if isinstance(row.get('date'),str) else ''
     if q.reportYear and not str(row.get('reportPeriod') or '').startswith(str(q.reportYear)+'-Q'):
         return False
     if q.reportPeriod and row.get('reportPeriod') != q.reportPeriod:
         return False
-    if q.inventoryYear and not day.startswith(str(q.inventoryYear)+'-'):
+    if q.inventoryYear and not calendar_period(day).startswith(str(q.inventoryYear)+'-'):
         return False
+    if (q.start or q.end) and not calendar_period(day):return False
     if q.start and day < q.start.isoformat() or q.end and day > q.end.isoformat():
         return False
     return not q.act or q.act.casefold() in str(row.get('document') or '').casefold()
@@ -147,12 +165,10 @@ def statement(rows, q=None):
     periods = sorted({r.get('reportPeriod') or '' for r in rows})
     hits = [r for r in rows if q is None or position_matches(r, q)]
     return dict(id=first['statementId'], siteId=first['siteId'], siteName=first['siteName'],
-                date=first.get('date'), document=first.get('document'), reportPeriods=periods,
+                date=first.get('date') if calendar_period(first.get('date')) else None, document=first.get('document'), reportPeriods=periods,
                 revision=revision(rows), rowCount=len(rows), matchingRows=len(hits),
                 metrics=metrics(rows), reviewRows=sum(bool(r['review']) for r in rows),
-                periodMismatch=any(r.get('date') and r.get('reportPeriod') and
-                    f'{date.fromisoformat(r["date"]).year}-Q{(date.fromisoformat(r["date"]).month-1)//3+1}' != r['reportPeriod']
-                    for r in rows))
+                periodMismatch=False)
 
 def register(db, actor, q):
     rows = rows_for(db, actor, q.site)
@@ -182,17 +198,40 @@ def register(db, actor, q):
                 graphScope='Только совпавшие позиции' if position_filter else 'Все позиции выбранных ведомостей',
                 registerScope='Полные итоги подходящих ведомостей',
                 graphMetrics=metrics(matched),
-                reviewRows=sum(bool(r['review']) for r in matched))
+                reviewRows=sum(bool(r['review']) for r in matched),invalidDateRows=sum(bool(r.get('invalidDate')) for r in rows))
+
+def targeted_rows(db,actor,ident,q):
+    if not re.fullmatch('[a-f0-9]{64}',ident):
+        raise HTTPException(404,'Ведомость не найдена')
+    if q.targetSite and q.targetDate and q.targetDocument:
+        target=(q.targetSite,q.targetDate,q.targetDocument.strip())
+        if statement_key(*target)!=ident or q.site and q.site!=target[0]:
+            raise HTTPException(404,'Ведомость не найдена или недоступна')
+    else:
+        expression="ksu_statement_key(d.site_id,json_extract(d.data,'$.date'),json_extract(d.data,'$.document'))"
+        if db.backend=='postgresql':
+            expression="""encode(sha256(convert_to('['||to_json(d.site_id)::text||','||
+              coalesce((d.data::jsonb->'date')::text,'null')||','||
+              case when jsonb_typeof(d.data::jsonb->'document')='string' then to_json(btrim(d.data::jsonb->>'document'))::text
+              else coalesce((d.data::jsonb->'document')::text,'null') end||']','UTF8')),'hex')"""
+        with db.connect(actor) as con:
+            if db.backend!='postgresql':con.create_function('ksu_statement_key',3,statement_key)
+            row=con.execute("""select d.site_id,json_extract(d.data,'$.date') as day,
+                trim(json_extract(d.data,'$.document')) as document from decision_records d
+                where (?='' or d.site_id=?) and """+expression+"=? and "+ACTIVE+" limit 1",(q.site,q.site,ident)).fetchone()
+            if not row:raise HTTPException(404,'Ведомость не найдена или недоступна')
+            target=(row['site_id'],row['day'],row['document'])
+    rows=rows_for(db,actor,q.site,target)
+    rows=[r for r in rows if r['statementId']==ident]
+    if not rows:raise HTTPException(404,'Ведомость не найдена или недоступна')
+    return rows
 
 def detail(db, actor, ident, q):
-    rows = [r for r in rows_for(db, actor, q.site) if r['statementId'] == ident]
-    if not rows:
-        raise HTTPException(404, 'Ведомость не найдена или недоступна')
-    result = statement(rows, q)
-    visible = [r for r in rows if position_matches(r, q)] if q.matchesOnly else rows
-    result.update(rows=visible[(q.page-1)*q.limit:q.page*q.limit], totalRows=len(visible),
-                  page=q.page, limit=q.limit, fields=FIELDS,
-                  exportScope='Совпавшие позиции' if q.matchesOnly else 'Полная ведомость')
+    rows=targeted_rows(db,actor,ident,q)
+    result=statement(rows)
+    visible=[r for r in rows if r['review']] if q.reviewOnly else rows
+    result.update(rows=visible[(q.page-1)*q.limit:q.page*q.limit],totalRows=len(visible),
+                  page=q.page,limit=q.limit,fields=FIELDS,exportScope='Полная ведомость')
     return result
 
 def normalize_manual(values, header, site_name, old=None):
@@ -325,23 +364,21 @@ def transaction_rows(con, site=''):
 
 def overview(db, actor, year):
     all_rows = rows_for(db, actor)
-    rows = [r for r in all_rows if str(r.get('date') or '').startswith(str(year)+'-')]
+    rows = [r for r in all_rows if calendar_period(r.get('date')).startswith(str(year)+'-')]
     shortage = [r for r in rows if str(r.get('reason') or '').strip().casefold() == 'недостача']
-    return {'year':year, 'years':sorted({int(r['date'][:4]) for r in all_rows if r.get('date')}), 'hasData':bool(rows), 'metrics':metrics(rows),
+    return {'year':year, 'years':sorted({int(r['date'][:4]) for r in all_rows if calendar_period(r.get('date'))}), 'hasData':bool(rows), 'metrics':metrics(rows),
             'shortage':metrics(shortage), 'reviewRows':sum(bool(r['review']) for r in rows),
             'statementCount':len({r['statementId'] for r in rows}),
             'basis':'Год инвентаризации, включая позднее внесённые возвраты'}
 
 def export(db, actor, q, ident, extension):
-    rows = rows_for(db, actor, q.site)
+    rows = targeted_rows(db,actor,ident,q) if ident else rows_for(db,actor,q.site)
     if ident:
         rows = [r for r in rows if r['statementId'] == ident]
         if not rows:
             raise HTTPException(404, 'Ведомость не найдена или недоступна')
-        if q.matchesOnly:
-            rows = [r for r in rows if position_matches(r, q)]
         title = 'Ведомость списаний'
-        headers = list(FIELDS.values())+['Отчётный квартал','Источник','Автор','Время записи']
+        headers = list(FIELDS.values())+['Квартал инвентаризации','Источник','Автор','Время записи']
         table = [[r.get(f) for f in FIELDS]+[r.get('reportPeriod'),r['origin'],r.get('authorId'),r.get('recordedAt')] for r in rows]
     else:
         # Export all matching statements, not only the current page or 100 rows.
@@ -351,7 +388,7 @@ def export(db, actor, q, ident, extension):
         items = [statement(rs, q) for rs in groups.values()
                  if any(header_matches(r,q) for r in rs) and any(position_matches(r,q) for r in rs)]
         items.sort(key=lambda r:r['date'] or '', reverse=True)
-        headers = ['Дата инвентаризации','Объект','Акт','Отчётный квартал',*LABELS.values(),'Совпавших позиций']
+        headers = ['Дата инвентаризации','Объект','Акт','Квартал инвентаризации',*LABELS.values(),'Совпавших позиций']
         table = [[r['date'],r['siteName'],r['document'],', '.join(r['reportPeriods']),
                   *[r['metrics'][f]['value'] for f in FINANCE],r['matchingRows']] for r in items]
         title = 'Реестр списаний по инвентаризациям'
@@ -371,10 +408,14 @@ def export(db, actor, q, ident, extension):
             sheet.append([safe_cell(v) for v in row])
         sheet.freeze_panes = 'F3' if ident else 'B3'
         sheet.auto_filter.ref = f'A2:{sheet.cell(2,len(headers)).column_letter}{sheet.max_row}'
-        info = book.create_sheet('Область расчёта')
-        info.append(['Отбор',canonical(q.model_dump(mode='json'))])
-        info.append(['Область','Совпавшие позиции' if ident and q.matchesOnly else 'Полные ведомости'])
-        info.append(['Правило','Суммы строки не умножаются на количество; дата акта и отчётный квартал независимы'])
+        info = book.create_sheet('Сведения' if ident else 'Область расчёта')
+        if ident:
+            info.append(['Ведомость',ident])
+            info.append(['Состав','Все действующие позиции со всех страниц'])
+        else:
+            info.append(['Отбор',canonical(q.model_dump(mode='json'))])
+            info.append(['Область','Полные ведомости'])
+        info.append(['Правило','Суммы строки не умножаются на количество; квартал вычисляется по календарной дате акта'])
         out = io.BytesIO();book.save(out);book.close();content = out.getvalue()
         mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     return Response(content, media_type=mime, headers={'Content-Disposition':f'attachment; filename="instrakt-writeoff-statements.{extension}"'})

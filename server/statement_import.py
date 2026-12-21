@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .database import now
 from .decision_import import read_meta, write_meta, actor_for, FIELDS
 from .decision_versions import ACTIVE
-from .statement_domain import canonical, digest, statement_key, FINANCE, amount
+from .statement_domain import canonical, digest, statement_key, FINANCE, amount, calendar_period
 from .writeoff_statements import transaction_rows, revision, lock, authorized, write_version
 
 def core(row):
@@ -19,7 +19,7 @@ def core(row):
     for key in (*FIELDS, 'reportPeriod'):
         if key in ('sourceId','site'):
             continue
-        value = row.get(key)
+        value = calendar_period(row.get('date')) if key=='reportPeriod' else row.get(key)
         if key == 'document' and isinstance(value,str):
             value = value.strip()
         if key in FINANCE and value not in (None,''):

@@ -29,5 +29,22 @@ try {
         Refused { & $tool -Operation backup -EnvFile $envFile -OutputDirectory (Join-Path $junction 'escaped-output') } 'Reparse points'
     } finally { [IO.Directory]::Delete($junction) }
     if (Test-Path -LiteralPath $output) { throw 'Rejected operation created output' }
+    function docker {
+        if ($args[0] -eq 'info') { $global:LASTEXITCODE=0;return 'linux' }
+        if ($args[0] -eq 'image') { $global:LASTEXITCODE=0;return ('sha256:'+('a'*64)) }
+        if ($args[0] -eq 'run' -and $args -contains 'server.managed_pg') {
+            Write-Error 'PG_BACKUP_NOT_CURRENT SYNTHETIC_SECRET_SENTINEL' -ErrorAction Continue
+            $global:LASTEXITCODE=1
+            return
+        }
+        $global:LASTEXITCODE=0
+    }
+    Refused { & $tool -Operation verify -Role backup -EnvFile $envFile -OutputDirectory $output -Source $source } 'PG_BACKUP_NOT_CURRENT'
+    $safe=Get-Content -Raw (Join-Path $output 'native-diagnostic.json')
+    if ($safe.Contains('SYNTHETIC_SECRET_SENTINEL')) { throw 'Diagnostic leaked native stderr' }
+    if (($safe|ConvertFrom-Json).exit_code -ne 1) { throw 'Native exit code lost' }
+    Remove-Item -LiteralPath $output -Recurse -Force
+    Remove-Item Function:docker
+    Write-Host 'PASS: native stderr failure preserves safe diagnostic and stale-backup code'
     Write-Host 'PASS: owner guards reject live inputs, Git paths and overwrites before Docker/files/resources'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

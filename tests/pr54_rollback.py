@@ -1,5 +1,5 @@
 """Actual PG17 data/policy preservation and PowerShell code-only rollback against LOCAL Git."""
-import argparse,json,os,shutil,subprocess,sys,time,re
+import argparse,json,os,shutil,subprocess,sys,time,re,zipfile
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -54,6 +54,23 @@ def run(output):
         with patch.dict(os.environ,prepare(IMAGE,root/'pg-tools')):
             package=backup_database(pg['source']['backup'],root/'snapshot.ksubackup')
             proof=restore_database(root/'snapshot.ksubackup',pg['restored']['admin'],'ksu_runtime','ksu_backup')
+            from server.managed_pg import verify_report
+            from server.pg_operations import Trace
+            from server.pg_backup import BackupError
+            manifest_path=root/'current-manifest.json'
+            with zipfile.ZipFile(root/'snapshot.ksubackup') as archive:
+                manifest=json.loads(archive.read('manifest.json'))
+            manifest_path.write_text(json.dumps(manifest))
+            assert verify_report(pg['source']['backup'],manifest_path,Trace(root/'current.json'))['current_backup']
+            manifest['tables']['audit']['count']+=1
+            manifest_path.write_text(json.dumps(manifest))
+            try:
+                verify_report(pg['source']['backup'],manifest_path,Trace(root/'stale.json'))
+                raise AssertionError('Changed snapshot accepted')
+            except BackupError as error:
+                assert error.code=='PG_BACKUP_NOT_CURRENT'
+            assert json.loads((root/'stale.json').read_text())['code']=='PG_BACKUP_NOT_CURRENT'
+            print('PASS: real PG17 backup role current/stale comparison and retained safe trace')
             assert proof['verified'] and len(proof['tables'])==16 and proof['tables']==package['tables']
         proofpath=root/'restore.json';proofpath.write_text(json.dumps(proof))
         work=root/'work';work.mkdir()

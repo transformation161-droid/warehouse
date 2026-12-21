@@ -113,7 +113,10 @@ def migrate(source,dsn,output):
         else:os.environ['KSU_SCHEMA_MODE']=old_mode
 
 
-def verify_report(dsn,path):
+def verify_report(dsn,path,trace=None):
+    if trace is not None:
+        with trace.step('verify.read_and_compare'):
+            return verify_report(dsn,path)
     transport(dsn);report=json.loads(Path(path).read_text())
     if report.get('format')=='ksu-pg-backup-v1':
         if report.get('schema_version')!=4 or report.get('sessions_revoked') is not True or set(report.get('tables',{}))!=set(TABLES):
@@ -147,7 +150,7 @@ def main():
             atomic_json(Path(args.output),template(),exclusive=True)
             print(json.dumps({'template_written':True,'owner_approval_required':True}));return
         key={'bootstrap':'KSU_PG_BOOTSTRAP_DSN','init-schema':'KSU_PG_ADMIN_DSN','init-production':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN','verify':'KSU_PG_BACKUP_DSN','restore':'KSU_PG_ADMIN_DSN','migrate':'KSU_PG_ADMIN_DSN','upgrade-sites':'KSU_PG_ADMIN_DSN','rollback-sites':'KSU_PG_ADMIN_DSN'}.get(args.operation,{'runtime':'KSU_DATABASE_URL','admin':'KSU_PG_ADMIN_DSN','backup':'KSU_PG_BACKUP_DSN','bootstrap':'KSU_PG_BOOTSTRAP_DSN'}[args.role])
-        policy_operation=args.operation in ('upgrade-sites','rollback-sites','check-sites','site-policy-state')
+        policy_operation=args.operation in ('verify','upgrade-sites','rollback-sites','check-sites','site-policy-state')
         if policy_operation:
             from .pg_operations import Trace
             trace=Trace(args.output)
@@ -175,7 +178,7 @@ def main():
         elif args.operation=='migrate':
             if os.getenv('KSU_DEPLOYMENT_PROFILE')=='production':raise ValueError('Clean production pilot forbids SQLite migration')
             result=migrate(args.source,dsn,args.output)
-        elif args.operation=='verify':result=verify_report(dsn,args.report)
+        elif args.operation=='verify':result=verify_report(dsn,args.report,trace)
         elif args.operation=='preflight':result=preflight(dsn,args.role)
         elif args.operation=='backup':
             preflight(dsn,'backup');result=backup_database(dsn,args.output)

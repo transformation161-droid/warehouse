@@ -150,7 +150,6 @@ def preview(folder, db):
         if old.is_dir() and not old.is_symlink():shutil.rmtree(old)
     sites=sites_for(db,actor)
     from .writeoff_release import enabled
-    if enabled() and not settings.get('reportPeriod'):raise Rejected('Выберите отчётный год и квартал отдельно от даты акта')
     if enabled() and settings.get('siteAliases') and not settings.get('aliasesConfirmed'):raise Rejected('Подтвердите сопоставление названий объектов')
     normalized_aliases={}
     for source,target in settings.get('siteAliases',{}).items():
@@ -193,7 +192,8 @@ def preview(folder, db):
                 if record is None:empty+=1;continue
                 if settings.get('sourceDocument') and record.get('document')!=settings['sourceDocument']:
                     excluded+=1;continue
-                if settings.get('reportPeriod'):record['reportPeriod']=settings['reportPeriod']
+                from .statement_domain import calendar_period
+                record['reportPeriod']=calendar_period(record.get('date'))
                 cell_errors=[]
                 for field,col in mapping.items():
                     cell=cells.get(col,{})

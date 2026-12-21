@@ -4,7 +4,7 @@ param(
     [ValidateSet('Prepare','Check','Upgrade','Backup','Status','Publish','Rollback')][string]$Action='Status',
     [string]$SourceDirectory='',
     [string]$ExpectedSha='',
-    [string]$ExpectedProductionSha='c2428c8b301c61112b9bb93f98204fd9c4ffaa65',
+    [string]$ExpectedProductionSha='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2',
     [string]$Repository='C:\KSU\PR46-Delivery',
     [string]$Origin='https://instrakt-ksu-control-kiyanish.msk1.amvera.tech',
     [string]$BackupEnv='',
@@ -36,7 +36,7 @@ function Invoke-ReleaseNative($Program,[string[]]$Arguments,[switch]$AllowFailur
             if ($text -match 'stage=([a-zA-Z0-9_.-]+)') { $reason+='; stage='+$Matches[1] }
             if ($text -match 'sqlstate=([A-Z0-9]{5}|none)') { $reason+='; sqlstate='+$Matches[1] }
         }
-        elseif ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
+        elseif ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED|PG_MANAGED_NATIVE_FAILED') { $reason=$Matches[0] }
         elseif ($text -match 'Author identity unknown') { $reason='GIT_AUTHOR_MISSING' }
         elseif ($text -match 'index.lock') { $reason='GIT_INDEX_LOCK' }
         Fail-Release "$reason exit=$code"
@@ -506,7 +506,14 @@ function Publish-Release($Root,$s) {
     $h=Get-ReleaseHealth $s.origin
     if ($h.build -cne $s.oldBuild -or $h.offline -ne $s.offline) { Fail-Release 'PRODUCTION_CHANGED' }
     # Recheck freshness/checksums at the last possible point, after network checks.
-    Assert-ReleaseBackupCurrent $Root $s
+    try { Assert-ReleaseBackupCurrent $Root $s } catch {
+        if ($_.Exception.Message -notmatch 'PG_BACKUP_NOT_CURRENT') { throw }
+        Write-Host 'Business data changed: refreshing backup and independent restore once.'
+        Backup-Release $Root $s -Refresh
+        $health=Get-ReleaseHealth $s.origin
+        if ($health.build -cne $s.oldBuild -or $health.offline -ne $s.offline) { Fail-Release 'PRODUCTION_CHANGED' }
+        Assert-ReleaseBackupCurrent $Root $s
+    }
     Invoke-ReleaseGit $delivery @('push','origin',($s.commit+':refs/heads/master')) | Out-Null
     $s.published=$s.commit;Save-ReleaseState $Root $s
 }
@@ -517,13 +524,20 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
         if ($Upgrade -or $CheckInstalled) { Fail-Release 'FINANCIAL_BINDINGS_PREPARE_FIRST' }
         $listing=Join-Path $Root ('accounts-'+[Guid]::NewGuid().ToString('N'))
         Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','statement-accounts','-Role','admin','-EnvFile',$s.adminEnv,'-OutputDirectory',$listing,'-Image',$s.imageId)
-        $accounts=(Get-Content -Raw -Encoding UTF8 (Join-Path $listing 'accounts.json')|ConvertFrom-Json).accounts
+        $listingData=Get-Content -Raw -Encoding UTF8 (Join-Path $listing 'accounts.json')|ConvertFrom-Json
+        $accounts=$listingData.accounts
+        if ($listingData.bindings.owner -and $listingData.bindings.editor) {
+            $owner=$listingData.bindings.owner;$editor=$listingData.bindings.editor
+        } else {
         $accounts | Select-Object id,name,role | Format-Table | Out-Host
         $owner=Read-Host 'Permanent ID of active personal manager (owner)'
         $editor=Read-Host 'Permanent ID of active authorized inspector'
+        }
         if ($owner -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $editor -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $owner -ceq $editor) { Fail-Release 'FINANCIAL_BINDINGS_INVALID' }
         if (-not @($accounts|Where-Object {$_.id -ceq $owner -and $_.role -eq 'manager'}).Count -or -not @($accounts|Where-Object {$_.id -ceq $editor -and $_.role -eq 'inspector'}).Count) { Fail-Release 'FINANCIAL_BINDING_ACCOUNT_MISMATCH' }
-        if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
+        if (-not ($listingData.bindings.owner -and $listingData.bindings.editor)) {
+            if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
+        }
         [IO.File]::WriteAllText($bindings,(@{owner=$owner;editor=$editor}|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
     }
     if ((Get-Item -Force -LiteralPath $bindings).Attributes -band [IO.FileAttributes]::ReparsePoint) { Fail-Release 'REPARSE_PATH' }
@@ -538,12 +552,12 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
     if ($Upgrade) { Assert-ReleaseBackupCurrent $Root $s }
     Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$op,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$bindings,'-OutputDirectory',$output,'-Image',$s.imageId)
     $report=Get-Content -Raw -Encoding UTF8 (Join-Path $output 'statement-policy.json')|ConvertFrom-Json
-    if (-not $report.ready -or -not $report.bindings_valid -or (($Upgrade -or $CheckInstalled) -and -not $report.installed)) { Fail-Release 'FINANCIAL_POLICY_NOT_READY' }
+    if (-not $report.ready -or -not $report.bindings_valid -or (($Upgrade -or $CheckInstalled -or $s.oldBuild -ceq 'dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2') -and -not $report.installed)) { Fail-Release 'FINANCIAL_POLICY_NOT_READY' }
     if (-not $s.PSObject.Properties['financialBindingsHash']) {$s|Add-Member -NotePropertyName financialBindingsHash -NotePropertyValue $hash}
     Save-ReleaseState $Root $s
 }
 function Use-CodeOnlyRollback($s) {
-    return $s.oldBuild -ceq 'c2428c8b301c61112b9bb93f98204fd9c4ffaa65'
+    return $s.oldBuild -in @('c2428c8b301c61112b9bb93f98204fd9c4ffaa65','dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2')
 }
 function Assert-RollbackPolicy($Root,$s) {
     if (Use-CodeOnlyRollback $s) {
