@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 from openpyxl import Workbook
 
 from .database import now
@@ -50,6 +50,10 @@ class Query(BaseModel):
     targetSite: str = Field(default='',max_length=120)
     targetDate: str = Field(default='',max_length=10)
     targetDocument: str = Field(default='',max_length=500)
+
+    @field_validator('site')
+    @classmethod
+    def all_sites(cls,value):return '' if value=='all' else value
 
     @model_validator(mode='after')
     def valid(self):
@@ -404,9 +408,13 @@ def export(db, actor, q, ident, extension):
             sheet.append([safe_cell(v) for v in row])
         sheet.freeze_panes = 'F3' if ident else 'B3'
         sheet.auto_filter.ref = f'A2:{sheet.cell(2,len(headers)).column_letter}{sheet.max_row}'
-        info = book.create_sheet('Область расчёта')
-        info.append(['Отбор',canonical(q.model_dump(mode='json'))])
-        info.append(['Область','Полные ведомости'])
+        info = book.create_sheet('Сведения' if ident else 'Область расчёта')
+        if ident:
+            info.append(['Ведомость',ident])
+            info.append(['Состав','Все действующие позиции со всех страниц'])
+        else:
+            info.append(['Отбор',canonical(q.model_dump(mode='json'))])
+            info.append(['Область','Полные ведомости'])
         info.append(['Правило','Суммы строки не умножаются на количество; квартал вычисляется по календарной дате акта'])
         out = io.BytesIO();book.save(out);book.close();content = out.getvalue()
         mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

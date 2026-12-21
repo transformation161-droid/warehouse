@@ -98,7 +98,7 @@ def run(output):
             current_sources=originals()
             assert all(current_sources[ident]==data for ident,data in frozen.items())
             xlsx=manager.get(url+'/export.xlsx',params={'reason':'Недостача','matchesOnly':'true'})
-            book=load_workbook(io.BytesIO(xlsx.content),read_only=True);assert book.worksheets[0].max_row==302;book.close()
+            book=load_workbook(io.BytesIO(xlsx.content),read_only=True);assert book.worksheets[0].max_row==302;assert 'Сведения' in book.sheetnames;book.close()
             assert manager.get(url,params={'targetSite':'s2','targetDate':target[1],'targetDocument':target[2]}).status_code==404
             for who in ('inspector','viewer'):
                 with TestClient(app,base_url=origin,headers={'Origin':origin}) as client:
