@@ -20,6 +20,38 @@ from tests.writeoff_environment import pilot
 from tests.pg_environment import unused_port
 from tests.test_writeoff_statements import line,source,workbook
 BASE='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2'
+CHART_TITLES = {
+    "sites": [
+        "Динамика остаточной стоимости по объектам",
+        "Динамика количества списаний по объектам",
+        "Динамика полной стоимости по объектам",
+        "Изменение остаточной стоимости по объектам"
+    ],
+    "tools": [
+        "Динамика остаточной стоимости по типам",
+        "Динамика количества списаний по типам",
+        "Динамика полной стоимости по типам",
+        "Изменение остаточной стоимости по типам"
+    ],
+    "reasons": [
+        "Динамика остаточной стоимости по причинам",
+        "Динамика количества списаний по причинам",
+        "Динамика полной стоимости по причинам",
+        "Изменение остаточной стоимости по причинам"
+    ]
+}
+
+
+def check_chart_titles(page, group):
+    headings = page.locator('[data-ws-chart] > h3')
+    expect(headings).to_have_count(4)
+    for heading in headings.all():
+        expect(heading).to_be_visible()
+    actual = headings.all_text_contents()
+    assert actual == CHART_TITLES[group], (group, actual)
+    return actual
+
+
 def legacy():
     for name,path in [('pr54_analytics','server/writeoff_analytics.py'),('pr54_statements','server/writeoff_statements.py')]:
         code=subprocess.check_output(['git','show',BASE+':'+path],text=True)
@@ -155,8 +187,10 @@ def run(output):
                 page.goto(origin);page.locator('input[name=username]').fill('manager');page.locator('input[name=password]').fill(accounts['manager']['password']);page.locator('button[type=submit]').click()
                 page.locator('[data-nav=reports]').click();expect(page.locator('.ws-ledger-row')).not_to_have_count(0,timeout=30000)
                 page.locator('[data-ws-tab=graphs]').click()
+                report['chart_titles'] = {}
                 for group in ('sites','tools','reasons'):
                     page.locator('[data-ws-group="'+group+'"]').click();expect(page.locator('[data-ws-chart]')).to_have_count(4)
+                    report['chart_titles'][group] = check_chart_titles(page, group)
                     assert page.locator('[data-ws-axis=categories]').count()==(1 if group=='reasons' else 4)
                     assert page.locator('[data-ws-kind=line]').count()==(3 if group=='reasons' else 0)
                     assert page.locator('[data-ws-legend=bottom]').count()==4
@@ -194,6 +228,9 @@ def run(output):
                 page.locator('[data-ws-tab=graphs]').click();page.locator('[data-ws-group=sites]').click()
                 expect(page.locator('[data-ws-chart]')).to_have_count(4,timeout=20000)
                 assert page.locator('[data-ws-chart]').first.locator('[data-ws-category]').count()==1
+                for group in CHART_TITLES:
+                    page.locator(f'[data-ws-group="{group}"]').click()
+                    check_chart_titles(page, group)
                 browser.close()
         finally:server.should_exit=True;thread.join(timeout=10)
         report['passed']=True;(out/'report.json').write_text(json.dumps(report,indent=2))
