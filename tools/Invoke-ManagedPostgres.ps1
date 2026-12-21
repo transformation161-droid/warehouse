@@ -70,7 +70,25 @@ foreach ($path in $privatePaths) {
         $next=Split-Path -Parent $ancestor;if ($next -eq $ancestor) { break };$ancestor=$next
     }
 }
-function Invoke-Docker { & docker @args;if ($LASTEXITCODE -ne 0) { throw 'Managed PostgreSQL operation failed. Original input and existing backups were not replaced. Retain private output/resources for inspection.' } }
+function Invoke-Docker {
+    $previousPreference=$ErrorActionPreference
+    try {
+        $ErrorActionPreference='Continue'
+        $lines=@(& docker @args 2>&1)
+        $exitCode=$LASTEXITCODE
+    } finally { $ErrorActionPreference=$previousPreference }
+    if ($exitCode -ne 0) {
+        $code='PG_MANAGED_NATIVE_FAILED'
+        $text=($lines | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
+        if ($text -match '\bPG_(?:BACKUP_NOT_CURRENT|TEMP_UNAVAILABLE|TOOL_[A-Z_]+|SITE_[A-Z_]+)\b') { $code=$Matches[0] }
+        if (Test-Path -LiteralPath $target) {
+            $diagnostic=@{code=$code;stage='docker';exit_code=$exitCode;operation=$Operation}
+            [IO.File]::WriteAllText((Join-Path $target 'native-diagnostic.json'),($diagnostic|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
+        }
+        throw ($code+'; exit='+$exitCode)
+    }
+    $lines | ForEach-Object { $_.ToString() }
+}
 if ((Invoke-Docker info --format '{{.OSType}}') -ne 'linux') { throw 'Docker Desktop/Linux required.' }
 $imageId=Invoke-Docker image inspect --format '{{.Id}}' $Image
 if ($imageId -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Preloaded approved image required; no pull.' }
@@ -96,7 +114,7 @@ switch ($Operation) {
     rollback-sites { $operationArgs+=@('--source','/input/source','--output','/work/result/site-policy.json') }
     init-production { $operationArgs+=@('--source','/input/source','--output','/work/result/production') }
     migrate { $operationArgs+=@('--source','/input/source','--output','/work/result/migration.json') }
-    verify { $operationArgs+=@('--report','/input/source') }
+    verify { $operationArgs+=@('--report','/input/source','--output','/work/result/site-policy.json') }
     probe { $operationArgs+=@('--role',$Role) }
     preflight { $operationArgs+=@('--role',$Role) }
     backup { $operationArgs+=@('--output','/work/result/backup.ksubackup') }
@@ -114,7 +132,7 @@ if ($Operation -in @('check-statements','upgrade-statements','statement-accounts
     if ($Operation -eq 'statement-accounts') { $arguments=$arguments[0..($moduleIndex-1)]+@('server.statement_policy','--accounts','--output','/work/result/accounts.json') }
     if ($Operation -eq 'check-statements') { $arguments+='--check' }
 }
-$policyOperation=$Operation -in @('check-sites','site-policy-state','upgrade-sites','rollback-sites')
+$policyOperation=$Operation -in @('verify','check-sites','site-policy-state','upgrade-sites','rollback-sites')
 if ($Operation -eq 'bootstrap') {
     # Only generated service passwords in private JSON; no credentials in argv/env of this shell.
     $payload=Get-Content -Raw -LiteralPath $inputPath

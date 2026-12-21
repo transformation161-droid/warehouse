@@ -36,7 +36,7 @@ function Invoke-ReleaseNative($Program,[string[]]$Arguments,[switch]$AllowFailur
             if ($text -match 'stage=([a-zA-Z0-9_.-]+)') { $reason+='; stage='+$Matches[1] }
             if ($text -match 'sqlstate=([A-Z0-9]{5}|none)') { $reason+='; sqlstate='+$Matches[1] }
         }
-        elseif ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED') { $reason=$Matches[0] }
+        elseif ($text -match 'PG_TEMP_UNAVAILABLE|PG_TOOL_UNAVAILABLE|PG_TOOL_DISK_FULL|PG_TOOL_TLS|PG_TOOL_AUTH|PG_TOOL_PERMISSION|PG_TOOL_CONNECT|PG_TOOL_EXIT|PG_BACKUP_NOT_CURRENT|PG_BACKUP_FAILED|PG_MANAGED_NATIVE_FAILED') { $reason=$Matches[0] }
         elseif ($text -match 'Author identity unknown') { $reason='GIT_AUTHOR_MISSING' }
         elseif ($text -match 'index.lock') { $reason='GIT_INDEX_LOCK' }
         Fail-Release "$reason exit=$code"
