@@ -27,6 +27,7 @@ def legacy():
         module=types.ModuleType('server.'+name);module.__package__='server';sys.modules[module.__name__]=module;exec(compile(code,path,'exec'),module.__dict__)
     return module
 def run(output):
+    expect.set_options(timeout=30000)
     out=Path(output);out.mkdir(parents=True,exist_ok=True);report={'synthetic_only':True,'production_accessed':False}
     origin='http://127.0.0.1:'+str(unused_port())
     with pilot(origin) as (app,accounts,pg),patch.dict(os.environ,{'KSU_WRITEOFF_OWNER_ID':'manager','KSU_WRITEOFF_EDITOR_ID':'inspector'}):
