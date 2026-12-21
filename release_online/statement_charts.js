@@ -6,6 +6,7 @@
  const periods=['I квартал','II квартал','III квартал','IV квартал'],deltas=['II − I','III − II','IV − III','IV − I'];
  const fmt=(v,key,short=false)=>v==null?'—':(key==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:key==='quantity'?6:2,...(short?{notation:'compact',compactDisplay:'short'}:{})}).format(v);
  const color=label=>{if(!causeColors.has(label))causeColors.set(label,causeColors.size<palette.length?palette[causeColors.size]:'hsl('+causeColors.size*137.508%360+' 65% 35%)');return causeColors.get(label)};
+ const markerId=label=>{color(label);return Array.from(causeColors.keys()).indexOf(label)%4};
  const wrap=s=>{const chunks=[];let line='';for(const word of String(s).match(/.{1,13}/gu)||['']){if(line.length+word.length>14){chunks.push(line);line=''}line+=word;}if(line)chunks.push(line);return chunks};
  function marker(x,y,i,c){if(i%4===1)return '<rect x="'+(x-4)+'" y="'+(y-4)+'" width="8" height="8" fill="'+c+'"/>';if(i%4===2)return '<path d="M'+x+','+(y-5)+'l5,9h-10z" fill="'+c+'"/>';if(i%4===3)return '<path d="M'+x+','+(y-5)+'l5,5l-5,5l-5,-5z" fill="'+c+'"/>';return '<circle cx="'+x+'" cy="'+y+'" r="4" fill="'+c+'"/>'}
  function chart(rows,key,group,show){
@@ -27,7 +28,7 @@
   if(line){
    rows.forEach((r,i)=>{const c=color(r.label),points=r[key].map((v,q)=>v==null?null:[left+part*(q+.5),y(v)]);
     for(let q=1;q<4;q++)if(points[q-1]&&points[q])svg+='<line x1="'+points[q-1][0]+'" y1="'+points[q-1][1]+'" x2="'+points[q][0]+'" y2="'+points[q][1]+'" stroke="'+c+'" stroke-width="2" '+(i%3?'stroke-dasharray="'+(i%3===1?'7 4':'2 4')+'"':'')+'/>';
-    points.forEach((p,q)=>{if(p){svg+=marker(p[0],p[1],i,c);label(r[key][q],p[0],p[1],c,r.partial?.[key]?.[q])}})
+    points.forEach((p,q)=>{if(p){svg+=marker(p[0],p[1],markerId(r.label),c);label(r[key][q],p[0],p[1],c,r.partial?.[key]?.[q])}})
    });
   }else{
    rows.forEach((r,i)=>{const bar=Math.min(16,part/5);r[key].forEach((v,q)=>{
@@ -38,12 +39,12 @@
    })});
   }
   svg+=annotations.join('')+'</svg>';
-  const legend=line?rows.map((r,i)=>({label:r.label,color:color(r.label),marker:['●','■','▲','◆'][i%4]})):(key==='delta'?deltas:periods).map((label,i)=>({label,color:quarterColors[i],marker:''}));
+  const legend=line?rows.map((r,i)=>({label:r.label,color:color(r.label),marker:['●','■','▲','◆'][markerId(r.label)]})):(key==='delta'?deltas:periods).map((label,i)=>({label,color:quarterColors[i],marker:''}));
   const accessible='<div class="ws-sr-only"><table><caption>'+esc(names[key])+'</caption><thead><tr><th>Категория</th>'+(key==='delta'?deltas:periods).map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr><th>'+esc(r.label)+'</th>'+r[key].map((v,q)=>'<td>'+esc(fmt(v,key)+(r.partial?.[key]?.[q]?' · неполные данные':''))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   return '<section class="card ws-chart" data-ws-chart="'+key+'" data-ws-kind="'+(line?'line':'bar')+'" data-ws-axis="'+(line?'quarters':'categories')+'"><h3>'+esc(names[key])+'</h3><div class="ws-excel-scroll" style="overflow:auto;max-width:100%;min-width:0">'+svg+'</div><div class="ws-legend" data-ws-legend="bottom">'+legend.map(l=>'<span><i style="background:'+l.color+'"></i>'+l.marker+' '+esc(l.label)+'</span>').join('')+'</div>'+accessible+'</section>';
  }
  function render(data,{group='sites',showValues=true}={}){
-  const rows=data.groups[group]?.series||[];rows.forEach(r=>color(r.label));
+  const rows=data.groups[group]?.series||[];if(group==='reasons')rows.forEach(r=>color(r.label));
   return '<h3>Год инвентаризации '+data.year+'</h3><div class="ws-chart-grid'+(rows.length>5?' ws-chart-wide':'')+'">'+['residual','quantity','cost','delta'].map(k=>chart(rows,k,group,showValues)).join('')+'</div>';
  }
  window.WriteoffStatementCharts={render};

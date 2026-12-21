@@ -127,8 +127,9 @@ def header_matches(row, q):
         return False
     if q.reportPeriod and row.get('reportPeriod') != q.reportPeriod:
         return False
-    if q.inventoryYear and not day.startswith(str(q.inventoryYear)+'-'):
+    if q.inventoryYear and not calendar_period(day).startswith(str(q.inventoryYear)+'-'):
         return False
+    if (q.start or q.end) and not calendar_period(day):return False
     if q.start and day < q.start.isoformat() or q.end and day > q.end.isoformat():
         return False
     return not q.act or q.act.casefold() in str(row.get('document') or '').casefold()
@@ -359,7 +360,7 @@ def transaction_rows(con, site=''):
 
 def overview(db, actor, year):
     all_rows = rows_for(db, actor)
-    rows = [r for r in all_rows if str(r.get('date') or '').startswith(str(year)+'-')]
+    rows = [r for r in all_rows if calendar_period(r.get('date')).startswith(str(year)+'-')]
     shortage = [r for r in rows if str(r.get('reason') or '').strip().casefold() == 'недостача']
     return {'year':year, 'years':sorted({int(r['date'][:4]) for r in all_rows if calendar_period(r.get('date'))}), 'hasData':bool(rows), 'metrics':metrics(rows),
             'shortage':metrics(shortage), 'reviewRows':sum(bool(r['review']) for r in rows),

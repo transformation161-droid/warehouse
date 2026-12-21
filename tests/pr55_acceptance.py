@@ -90,7 +90,8 @@ def run(output):
             assert response.json()['totalRows']==300 and len({r['reason'] for r in response.json()['rows']})>1
             csv_response=manager.get(url+'/export.csv',params={'reason':'Недостача','matchesOnly':'true'})
             assert len(list(csv.reader(io.StringIO(csv_response.content.decode('utf-8-sig')),delimiter=';')))==301
-            assert all(originals()[ident]==data for ident,data in frozen.items())
+            current_sources=originals()
+            assert all(current_sources[ident]==data for ident,data in frozen.items())
             assert manager.get(url,params={'targetSite':'s2','targetDate':target[1],'targetDocument':target[2]}).status_code==404
             for who in ('inspector','viewer'):
                 with TestClient(app,base_url=origin,headers={'Origin':origin}) as client:
@@ -114,7 +115,8 @@ def run(output):
             manager.post('/api/decision-imports/'+job+'/commit');assert wait(job)['status']=='done'
             for day,doc,period in [('2026-01-12','ДЕМО · Excel Q1','2026-Q1'),('2026-08-12','ДЕМО · Excel Q3','2026-Q3')]:
                 item=manager.get('/api/writeoff-statements/'+statement_key('s1',day,doc)).json();assert item['reportPeriods']==[period]
-            assert all(originals()[ident]==data for ident,data in frozen.items())
+            current_sources=originals()
+            assert all(current_sources[ident]==data for ident,data in frozen.items())
             report['calendar_and_full_statement']={'passed':True,'original_records_unchanged':len(frozen),'legacy_period':2021,'effective_year':2026}
         server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=int(origin.rsplit(':',1)[1]),access_log=False,log_level='error'));thread=threading.Thread(target=server.run,daemon=True);thread.start()
         for _ in range(100):
