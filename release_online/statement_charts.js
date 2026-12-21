@@ -7,11 +7,11 @@
  const fmt=(v,key,short=false)=>v==null?'—':(key==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:short&&Math.abs(Number(v))>=1000?2:key==='quantity'?6:4,...(short?{notation:'compact',compactDisplay:'short'}:{})}).format(v);
  const color=label=>{if(!causeColors.has(label))causeColors.set(label,causeColors.size<palette.length?palette[causeColors.size]:'hsl('+causeColors.size*137.508%360+' 65% 35%)');return causeColors.get(label)};
  const markerId=label=>{color(label);return Array.from(causeColors.keys()).indexOf(label)%4};
- const wrap=s=>{const chunks=[];let line='';for(const word of String(s).match(/.{1,13}/gu)||['']){if(line.length+word.length>14){chunks.push(line);line=''}line+=word;}if(line)chunks.push(line);return chunks};
+ const wrap=s=>{const result=[];let line='';for(const word of String(s).split(/\s+/)){for(const chunk of word.match(/.{1,9}/gu)||['']){if(line&&line.length+chunk.length+1>9){result.push(line);line=''}line+=(line?' ':'')+chunk;}}if(line)result.push(line);return result.length?result:[''];};
  function marker(x,y,i,c){if(i%4===1)return '<rect x="'+(x-4)+'" y="'+(y-4)+'" width="8" height="8" fill="'+c+'"/>';if(i%4===2)return '<path d="M'+x+','+(y-5)+'l5,9h-10z" fill="'+c+'"/>';if(i%4===3)return '<path d="M'+x+','+(y-5)+'l5,5l-5,5l-5,-5z" fill="'+c+'"/>';return '<circle cx="'+x+'" cy="'+y+'" r="4" fill="'+c+'"/>'}
  function chart(rows,key,group,show){
-  const line=group==='reasons'&&key!=='delta',cats=line?periods:rows.map(r=>r.label),n=Math.max(1,cats.length),width=line?(rows.length>8?1040:520):Math.max(520,n*90+110);
-  const wrapped=cats.map(wrap),top=show?(line?40+rows.length*16:100):30,bottom=line?65:140+Math.max(1,...wrapped.map(x=>x.length))*13,height=top+330+bottom,left=78,right=30,part=(width-left-right)/n;
+  const line=group==='reasons'&&key!=='delta',cats=line?periods:rows.map(r=>r.label),n=Math.max(1,cats.length),width=line?(rows.length>8?1040:520):Math.max(520,n*56+110);
+  const wrapped=line?cats.map(s=>[s]):cats.map(wrap),top=show?(line?40+rows.length*16:100):30,bottom=line?65:140+Math.max(1,...wrapped.map(x=>x.length))*13,height=top+330+bottom,left=78,right=30,part=(width-left-right)/n;
   const values=rows.flatMap(r=>r[key]).filter(v=>v!=null).map(Number),lo=Math.min(0,...values),max=Math.max(0,...values),hi=max===lo?lo+1:max,span=hi-lo;
   const y=v=>top+(hi-Number(v))/span*330,zero=y(0),end=top+330;
   let svg='<svg viewBox="0 0 '+width+' '+height+'" style="width:'+width+'px;min-width:100%;max-width:none" role="img" aria-label="'+esc(names[key])+'">';
@@ -23,7 +23,7 @@
    if(!show||v==null)return;
    let ly=yy+(Number(v)<0&&!line?18:-10);
    if(line){while(occupied.some(p=>Math.abs(p.x-x)<58&&Math.abs(p.y-ly)<15))ly-=16;occupied.push({x,y:ly});annotations.push('<line x1="'+x+'" y1="'+yy+'" x2="'+x+'" y2="'+(ly+3)+'" stroke="'+c+'" stroke-width=".7"/>')}
-   annotations.push('<text class="ws-svg-value" data-value="'+v+'" data-point-y="'+yy+'" x="'+x+'" y="'+ly+'" font-size="11" text-anchor="'+(line?'middle':'start')+'" '+(line?'':'transform="rotate('+(Number(v)<0?65:-65)+' '+x+' '+ly+')" ')+'fill="'+c+'">'+esc(fmt(v,key,true)+(partial?' *':''))+'</text>');
+   annotations.push('<text class="ws-svg-value" data-value="'+v+'" data-point-y="'+yy+'" x="'+x+'" y="'+ly+'" font-size="'+(line?11:10)+'" text-anchor="'+(line?'middle':'start')+'" '+(line?'':'transform="rotate('+(Number(v)<0?65:-65)+' '+x+' '+ly+')" ')+'fill="'+c+'">'+esc(fmt(v,key,true)+(partial?' *':''))+'</text>');
   }
   if(line){
    rows.forEach((r,i)=>{const c=color(r.label),points=r[key].map((v,q)=>v==null?null:[left+part*(q+.5),y(v)]);

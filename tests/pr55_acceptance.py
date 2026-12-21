@@ -3,6 +3,9 @@ import argparse,base64,csv,hashlib,importlib.util,io,json,os,subprocess,sys,thre
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
+from decimal import Decimal
+from openpyxl import load_workbook
+from urllib.parse import urlsplit
 import psycopg,uvicorn
 from psycopg.rows import dict_row
 from fastapi.testclient import TestClient
@@ -37,6 +40,7 @@ def run(output):
                 for act in range(16):
                     sid='s'+str(site);day=f'2026-{(act%4)*3+1:02d}-{act//4+1:02d}';label=f'ДЕМО · Акт {site}-{act}'
                     if site==1 and act==0:sid,day,label=target
+                    if site==15 and act==15:day='2025-10-04'
                     signature=uuid4().hex;doc=uuid4().hex;version=uuid4().hex
                     imports.append((signature,'manager','{}',stamp));docs.append((doc,sid,label,'manager',stamp,signature))
                     versions.append((version,doc,1,None,sid,'manager',stamp,'initial','ДЕМО',signature,'{}',version))
@@ -85,7 +89,7 @@ def run(output):
         with TestClient(app,base_url=origin,headers={'Origin':origin}) as manager:
             login=manager.post('/api/login',json={'username':'manager','password':accounts['manager']['password']});manager.headers['X-CSRF-Token']=login.json()['csrf']
             reg=manager.get('/api/writeoff-statements',params={'reportYear':2026,'reason':'Недостача'}).json()
-            assert reg['reportYears']==[2026] and reg['graphYear']==2026
+            assert reg['reportYears']==[2025,2026] and reg['graphYear']==2026
             url='/api/writeoff-statements/'+key
             response=manager.get(url,params={'reason':'Недостача','matchesOnly':'true'});assert response.status_code==200
             assert response.json()['totalRows']==300 and len({r['reason'] for r in response.json()['rows']})>1
@@ -93,16 +97,25 @@ def run(output):
             assert len(list(csv.reader(io.StringIO(csv_response.content.decode('utf-8-sig')),delimiter=';')))==301
             current_sources=originals()
             assert all(current_sources[ident]==data for ident,data in frozen.items())
+            xlsx=manager.get(url+'/export.xlsx',params={'reason':'Недостача','matchesOnly':'true'})
+            book=load_workbook(io.BytesIO(xlsx.content),read_only=True);assert book.worksheets[0].max_row==302;book.close()
             assert manager.get(url,params={'targetSite':'s2','targetDate':target[1],'targetDocument':target[2]}).status_code==404
             for who in ('inspector','viewer'):
                 with TestClient(app,base_url=origin,headers={'Origin':origin}) as client:
                     a=accounts[who];client.post('/api/login',json={'username':who,'password':a['password']})
                     assert client.get(url).status_code==(200 if who=='inspector' else 403)
             # Manual and multi-date Excel without an entered quarter, then late recovery correction.
+            overview_before=manager.get('/api/writeoff-statements-overview?year=2026').json()
             header={'siteId':'s1','date':'2026-12-11','document':'ДЕМО · Ручная ведомость'}
             created=manager.post('/api/writeoff-statements',json={'operationId':uuid4().hex,'header':header,'rows':[line()]});assert created.status_code==200,created.text
             manual=created.json()['id'];current=manager.get('/api/writeoff-statements/'+manual).json();assert current['reportPeriods']==['2026-Q4']
-            edited=manager.post('/api/writeoff-statements/'+manual,json={'operationId':uuid4().hex,'expectedRevision':current['revision'],'header':header,'rows':[{'recordId':current['rows'][0]['id'],'reimbursed':'5.12'}]});assert edited.status_code==200,edited.text
+            with patch('server.writeoff_statements.now',return_value='2027-02-03T12:00:00+00:00'):
+                edited=manager.post('/api/writeoff-statements/'+manual,json={'operationId':uuid4().hex,'expectedRevision':current['revision'],'header':header,'rows':[{'recordId':current['rows'][0]['id'],'reimbursed':'12.12'}]})
+            assert edited.status_code==200,edited.text
+            late=manager.get('/api/writeoff-statements/'+manual).json()
+            assert late['reportPeriods']==['2026-Q4'] and late['rows'][0]['recordedAt'].startswith('2027-')
+            overview_after=manager.get('/api/writeoff-statements-overview?year=2026').json()
+            assert Decimal(overview_after['metrics']['reimbursed']['value'])-Decimal(overview_before['metrics']['reimbursed']['value'])==Decimal('12.12')
             payload=workbook([source(sourceId='DEMO-Q1',date='2026-01-12',site='ДЕМО · Склад Север',document='ДЕМО · Excel Q1'),source(sourceId='DEMO-Q3',date='2026-08-12',site='ДЕМО · Склад Север',document='ДЕМО · Excel Q3')])
             def wait(ident):
                 for _ in range(800):
@@ -136,16 +149,37 @@ def run(output):
                     assert page.locator('[data-ws-legend=bottom]').count()==4
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                     page.screenshot(path=str(out/('graphs-'+group+'.png')),full_page=True)
+                page.locator('[data-ws-filter=graphYear]').select_option('2025')
+                expect(page.locator('[data-ws-filter=graphYear]')).to_have_value('2025')
+                page.locator('[data-wo-action=clear]').click()
+                expect(page.locator('[data-ws-filter=graphYear]')).to_have_value('2026',timeout=20000)
                 page.locator('[data-ws-values]').uncheck();expect(page.locator('.ws-svg-value')).to_have_count(0);page.locator('[data-ws-values]').check()
                 page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 page.screenshot(path=str(out/'graphs-mobile.png'),full_page=True)
                 page.set_viewport_size({'width':1366,'height':768});page.locator('[data-ws-tab=register]').click()
+                page.locator('[data-ws-filter=reason]').select_option('Недостача')
                 page.locator('[data-ws-filter=act]').fill(target[2]);page.locator('#ws-filters').evaluate('(e)=>e.requestSubmit()')
                 expect(page.locator('button[data-ws-open="'+key+'"]')).to_be_visible(timeout=20000)
+                open_requests=[]
+                listener=lambda request:open_requests.append(urlsplit(request.url).path)
+                page.on('request',listener)
+                opened=time.perf_counter()
                 page.locator('button[data-ws-open="'+key+'"]').click();expect(page.locator('.ws-position-table')).to_be_visible(timeout=10000)
+                visible=time.perf_counter()-opened;page.remove_listener('request',listener)
+                assert '/api/writeoff-statements' not in open_requests
+                timing=page.evaluate("""key=>{const r=performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/writeoff-statements/'+key+'?')).at(-1);return r?{httpMs:r.duration,ttfbIncludingServerMs:r.responseStart-r.requestStart,transferMs:r.responseEnd-r.responseStart,renderUpperBoundMs:performance.now()-r.responseEnd}:null}""",key)
+                report['browser_open']={'visible_seconds':visible,'resource_timing':timing,'register_or_graph_aggregation_requested':False}
+                print('BROWSER_OPEN '+json.dumps(report['browser_open']),flush=True)
                 expect(page.locator('[data-ws-matches]')).to_have_count(0)
                 assert len(set(page.locator('.ws-position-table tbody tr.ws-position-open td:first-child small').all_text_contents()))>1
-                page.screenshot(path=str(out/'statement-full.png'),full_page=True);browser.close()
+                page.screenshot(path=str(out/'statement-full.png'),full_page=True)
+                page.locator('[data-wo-action=back]').click();expect(page.locator('[data-ws-filter=reason]')).to_have_value('Недостача')
+                page.locator('[data-nav=sites]').click();page.locator('[data-action=site-detail][data-id=s1]').first.click()
+                expect(page.locator('#ws-register')).to_be_visible(timeout=20000)
+                page.locator('[data-ws-tab=graphs]').click();page.locator('[data-ws-group=sites]').click()
+                expect(page.locator('[data-ws-chart]')).to_have_count(4,timeout=20000)
+                assert page.locator('[data-ws-chart]').first.locator('[data-ws-category]').count()==1
+                browser.close()
         finally:server.should_exit=True;thread.join(timeout=10)
         report['passed']=True;(out/'report.json').write_text(json.dumps(report,indent=2))
         print('PASS: periods, immutable facts, complete export, scoped detail, all 12 Excel graphs, 1366/390 UI',flush=True)
