@@ -27,8 +27,9 @@ def run(output):
     out=Path(output);out.mkdir(parents=True,exist_ok=True);report={'synthetic_only':True,'production_accessed':False}
     origin='http://127.0.0.1:'+str(unused_port())
     with pilot(origin) as (app,accounts,pg),patch.dict(os.environ,{'KSU_WRITEOFF_OWNER_ID':'manager','KSU_WRITEOFF_EDITOR_ID':'inspector'}):
+        with psycopg.connect(pg['source']['admin']) as policy_connection:apply(policy_connection,'manager','inspector')
         with psycopg.connect(pg['source']['admin'],row_factory=dict_row) as raw:
-            con=Connection(raw);con.execute('set local search_path=ksu,pg_catalog');apply(raw,'manager','inspector');con.execute("select set_config('ksu.actor','manager',true)")
+            con=Connection(raw);con.execute('set local search_path=ksu,pg_catalog');con.execute("select set_config('ksu.actor','manager',true)")
             for i in range(3,16):save_record(con,accounts['manager'],'sites','s'+str(i),{'name':'ДЕМО · Объект '+str(i),'code':str(i),'storekeeper':'ДЕМО · МОЛ','pm':'ДЕМО · РП'},0)
             imports=[];docs=[];versions=[];records=[];entries=[]
             target=('s1','2026-11-30','ДЕМО · Полная ведомость');key=statement_key(*target);stamp=now()
