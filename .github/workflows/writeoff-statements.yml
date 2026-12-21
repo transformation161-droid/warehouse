@@ -110,15 +110,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Read-only confirmation of published base via health
-        run: |
-          python - <<'PY'
-          import json,urllib.request
-          request=urllib.request.Request('https://instrakt-ksu-control-kiyanish.msk1.amvera.tech/api/health',headers={'Accept':'application/json','User-Agent':'INSTRAKT-Release-Readiness/1'})
-          with urllib.request.urlopen(request,timeout=30) as r:d=json.load(r)
-          print(json.dumps({k:d.get(k) for k in ('status','build','backend','offline')}))
-          assert d.get('build')=='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2' and d.get('backend')=='postgresql' and d.get('status')=='ok'
-          PY
+      - name: Record owner-confirmed base; live health deferred until Amvera recovery
+        run: echo "Expected production dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2; live health unverified due provider Kubernetes outage; protected Prepare/Publish checks remain mandatory."
       - name: Exact source/tooling kit; no deployment
         run: |
           python - <<'PY'
@@ -132,7 +125,7 @@ jobs:
           for name in ('Invoke-OwnerRelease.ps1','Invoke-ManagedPostgres.ps1','Test-ManagedPostgresBackup.ps1'):
               shutil.copyfile(Path('tools')/name,tools/name)
           shutil.copyfile('docs/PR55_RELEASE.md',root/'README-RU.md')
-          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2','production_updated':False,'corporate_data_included':False},indent=2)+'\n')
+          (root/'release-info.json').write_text(json.dumps({'source_sha':sha,'production_base':'dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2','production_updated':False,'corporate_data_included':False,'live_health_verified':False,'require_live_health_before_release':True,'health_deferred_reason':'Owner confirmed Amvera Kubernetes scheduling outage; verify after provider recovery'},indent=2)+'\n')
           assert verify(root/'app-source')==sha
           (root/'tooling-sha256.json').write_text(json.dumps({p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()},indent=2)+'\n')
           PY
