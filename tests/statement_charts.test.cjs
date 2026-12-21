@@ -12,8 +12,12 @@ for(const g of ['sites','tools','reasons']){
  assert.equal((h.match(/data-ws-axis="categories"/g)||[]).length,g==='reasons'?1:4);
  assert.equal((h.match(/data-ws-kind="line"/g)||[]).length,g==='reasons'?3:0);
  rows.forEach(r=>assert(h.includes(r.label)));
+ if(g==='reasons'){
+  const lineValues=h.slice(0,h.indexOf('data-ws-chart="delta"'));
+  assert([...lineValues.matchAll(/data-point-x="([^"]+)" data-point-y="[^"]+" x="([^"]+)"/g)].some(m=>m[1]!==m[2]),'coincident labels must spread beside their points');
+ }
  assert(h.includes('Полная стоимость'));assert(h.includes('IV − I'));
  assert(!h.includes('series-page'));assert(!api.render(data,{group:g,showValues:false}).includes('class="ws-svg-value"'));
- if(g!=='reasons')for(const m of h.matchAll(/class="ws-svg-value" data-value="([^"]+)" data-point-y="([^"]+)" x="[^"]+" y="([^"]+)"/g))assert(Number(m[1])<0?Number(m[3])>Number(m[2]):Number(m[3])<Number(m[2]));
+ if(g!=='reasons')for(const m of h.matchAll(/class="ws-svg-value" data-value="([^"]+)" data-point-x="[^"]+" data-point-y="([^"]+)" x="[^"]+" y="([^"]+)"/g))assert(Number(m[1])<0?Number(m[3])>Number(m[2]):Number(m[3])<Number(m[2]));
 }
 console.log('PASS 12 Excel templates: categories/quarters, four fixed colors, reason lines, bottom legends, values/missing/zero/delta');

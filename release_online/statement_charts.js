@@ -21,9 +21,24 @@
   const occupied=[],annotations=[];
   function label(v,x,yy,c,partial){
    if(!show||v==null)return;
-   let ly=yy+(Number(v)<0&&!line?18:-10);
-   if(line){while(occupied.some(p=>Math.abs(p.x-x)<58&&Math.abs(p.y-ly)<15))ly-=16;occupied.push({x,y:ly});annotations.push('<line x1="'+x+'" y1="'+yy+'" x2="'+x+'" y2="'+(ly+3)+'" stroke="'+c+'" stroke-width=".7"/>')}
-   annotations.push('<text class="ws-svg-value" data-value="'+v+'" data-point-y="'+yy+'" x="'+x+'" y="'+ly+'" font-size="'+(line?11:10)+'" text-anchor="'+(line?'middle':'start')+'" '+(line?'':'transform="rotate('+(Number(v)<0?65:-65)+' '+x+' '+ly+')" ')+'fill="'+c+'">'+esc(fmt(v,key,true)+(partial?' *':''))+'</text>');
+   const text=fmt(v,key,true)+(partial?' *':'');
+   let lx=x,ly=yy+(Number(v)<0&&!line?18:-10);
+   if(line){
+    const textWidth=Math.max(18,text.length*6.2),shift=textWidth+8;
+    const candidates=[];
+    // Keep colliding values beside their own point, alternating sides and levels.
+    for(let ring=0;ring<=rows.length+2;ring++){
+     for(const offset of [0,-shift,shift]){
+      candidates.push([x+offset,yy-10-ring*16],[x+offset,yy+18+ring*16]);
+     }
+    }
+    const fit=candidates.find(([cx,cy])=>cx-textWidth/2>=left+4&&cx+textWidth/2<=width-right-4&&cy>=14&&cy<=end+14&&!occupied.some(p=>Math.abs(p.x-cx)<(p.width+textWidth)/2+5&&Math.abs(p.y-cy)<15));
+    if(fit){[lx,ly]=fit}
+    else{ly=Math.max(14,yy-10-occupied.filter(p=>Math.abs(p.x-x)<textWidth).length*16)}
+    occupied.push({x:lx,y:ly,width:textWidth});
+    annotations.push('<line x1="'+x+'" y1="'+yy+'" x2="'+lx+'" y2="'+(ly+(ly<yy?3:-8))+'" stroke="'+c+'" stroke-width=".7"/>');
+   }
+   annotations.push('<text class="ws-svg-value" data-value="'+v+'" data-point-x="'+x+'" data-point-y="'+yy+'" x="'+lx+'" y="'+ly+'" font-size="'+(line?11:10)+'" text-anchor="'+(line?'middle':'start')+'" '+(line?'':'transform="rotate('+(Number(v)<0?65:-65)+' '+lx+' '+ly+')" ')+'fill="'+c+'">'+esc(text)+'</text>');
   }
   if(line){
    rows.forEach((r,i)=>{const c=color(r.label),points=r[key].map((v,q)=>v==null?null:[left+part*(q+.5),y(v)]);
