@@ -66,15 +66,27 @@ def run(output):
         db=app.state.db;actor=accounts['manager'];old=legacy()
         q=Query(targetSite=target[0],targetDate=target[1],targetDocument=target[2],reason='Недостача',matchesOnly=True)
         def measure(fn,query):
-            count=0;sql_seconds=0;original=db.iterate
+            count=0;sql_seconds=0;original=db.iterate;captured=[]
             def tracked(*args,**kwargs):
                 nonlocal count,sql_seconds
+                captured.append((args[1],args[2] if len(args)>2 else ()))
                 t=time.perf_counter()
                 for row in original(*args,**kwargs):
                     sql_seconds+=time.perf_counter()-t;count+=1;yield row;t=time.perf_counter()
             with patch.object(db,'iterate',tracked):
                 t=time.perf_counter();value=fn(db,actor,key,query);elapsed=time.perf_counter()-t
-            return value,{'seconds':elapsed,'fetched_rows':count,'sql_fetch_seconds':sql_seconds,'python_seconds':elapsed-sql_seconds}
+            plan={}
+            if captured:
+                with db.connect(actor) as con:
+                    raw_plan=con.execute('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) '+captured[0][0],captured[0][1]).fetchone()[0][0]
+                scans=[]
+                def walk(node):
+                    if node.get('Relation Name')=='decision_records':
+                        scans.append({k:node.get(k) for k in ('Node Type','Actual Rows','Actual Loops','Rows Removed by Filter','Shared Hit Blocks','Shared Read Blocks')})
+                    for child in node.get('Plans',[]):walk(child)
+                walk(raw_plan['Plan'])
+                plan={'execution_ms':raw_plan['Execution Time'],'planning_ms':raw_plan['Planning Time'],'source_scans':scans,'note':'separate warm EXPLAIN sample; not subtracted from first request'}
+            return value,{'seconds':elapsed,'fetched_rows':count,'sql_fetch_seconds':sql_seconds,'python_and_connection_overhead_seconds':elapsed-sql_seconds,'sql_plan':plan}
         baseline,before=measure(old.detail,old.Query())
         fast,after=measure(detail,q);fallback,fallback_time=measure(detail,Query())
         assert fast['rowCount']==fast['totalRows']==300 and len(fast['rows'])==25
