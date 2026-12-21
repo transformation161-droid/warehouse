@@ -112,7 +112,7 @@ def number(value,quantity=False):
     except (ValueError,InvalidOperation):return None,True
 
 
-def iter_facts(db,actor,q,full=False):
+def iter_facts(db,actor,q,full=False,target=None):
     remove=" - 'sourceCells' - 'unmappedCells'"+("" if full else " - 'comment'")
     data='(d.data::jsonb'+remove+')::text' if db.backend=='postgresql' else "json_remove(d.data,'$.sourceCells','$.unmappedCells'"+("" if full else ",'$.comment'")+")"
     # PostgreSQL's PK is NOT NULL: an uncorrelated NOT IN is equivalent to ACTIVE
@@ -121,24 +121,34 @@ def iter_facts(db,actor,q,full=False):
     # Bound the dimension side before joining facts. With fresh import statistics the
     # previous grouped-head join rescanned 24k facts 720 times under RLS.
     # Every relation in this statement still uses the request actor's unchanged RLS.
-    sql='''with version_metadata as materialized (
+    target_sql="(?='' or site_id=?)"
+    parameters=(q.site,q.site)
+    if target:
+        target_sql="site_id=? and json_extract(data,'$.date')=? and trim(json_extract(data,'$.document'))=?"
+        parameters=tuple(target)
+    sql='''with target_records as materialized (
+      select * from decision_records where '''+target_sql+'''
+    ), target_entries as materialized (
+      select e.* from decision_entries e join target_records d on d.id=e.record_id
+    ), version_metadata as materialized (
       select intro.id,intro.document_id,intro.number as introduced_version,intro.created_at as recorded_at,
         max(intro.number) over (partition by intro.document_id) as current_version,
         doc.label as document_label
       from decision_versions intro join decision_documents doc on doc.id=intro.document_id
+      where intro.document_id in (select document_id from target_entries)
     ), entry_metadata as materialized (
       select e.record_id,e.document_id,meta.introduced_version,meta.current_version,meta.document_label,meta.recorded_at
-      from decision_entries e join version_metadata meta on meta.id=e.version_id
+      from target_entries e join version_metadata meta on meta.id=e.version_id
     ), event_metadata as materialized (
       select document_id,summary_json,row_number() over(partition by document_id order by number desc) as rank
-      from decision_versions where json_extract(summary_json,'$.inventoryEventOverride') is not null
+      from decision_versions where document_id in (select document_id from target_entries) and json_extract(summary_json,'$.inventoryEventOverride') is not null
     ), visible_sites as materialized (
       select id,json_extract(data,'$.name') as site_name from records where collection='sites'
     )
     select d.id,d.author_id,d.site_id,d.sheet,d.source_row,d.file_sha,d.import_hash,e.document_id,e.recorded_at,
       e.introduced_version,e.current_version,e.document_label,
       s.site_name,event.summary_json as event_summary,'''+data+''' as data
-      from decision_records d join entry_metadata e on e.record_id=d.id
+      from target_records d join entry_metadata e on e.record_id=d.id
       join visible_sites s on s.id=d.site_id
       left join event_metadata event on event.document_id=e.document_id and event.rank=1
       where '''+active+''' and (? in ('manager','inspector') or exists(select 1 from user_sites us where us.user_id=? and us.site_id=d.site_id))
@@ -148,7 +158,7 @@ def iter_facts(db,actor,q,full=False):
         # Aggregation/exports consume the entire cursor, not the first 10% of it.
         # Local planner intent only; no persistent PostgreSQL or resource setting.
         if db.backend=='postgresql':con.execute('set local cursor_tuple_fraction=1')
-        for raw in db.iterate(con,sql,(actor['role'],actor['id'],q.site,q.site)):
+        for raw in db.iterate(con,sql,parameters+(actor['role'],actor['id'],q.site,q.site)):
             row=dict(raw);row['data']=decode(row['data'])
             item=row['data'];row['dimensions']={k:category(item.get(k)) for k in DIMENSIONS}
             day=item.get('date');row['day']=None;row['invalidDate']=False
@@ -163,7 +173,8 @@ def iter_facts(db,actor,q,full=False):
                 event=json.loads(row['event_summary'])['inventoryEventOverride']
                 if event['mode']=='exclude':row['inventory_day']=None;row['inventoryDateMethod']='Исключено руководителем: '+event['reason']
                 elif event['mode']=='date':row['inventory_day']=date.fromisoformat(event['date']);row['inventoryDateMethod']='Подтверждённое уточнение: '+event['reason']
-            row['reportPeriod']=item.get('reportPeriod') if isinstance(item.get('reportPeriod'),str) else None
+            from .statement_domain import calendar_period
+            row['reportPeriod']=calendar_period(item.get('date')) or None
             row['numbers']={};row['invalid']=set()
             for field in FINANCE:
                 value,bad=number(item.get(field),field=='quantity');row['numbers'][field]=value

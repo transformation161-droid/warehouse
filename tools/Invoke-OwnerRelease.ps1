@@ -4,7 +4,7 @@ param(
     [ValidateSet('Prepare','Check','Upgrade','Backup','Status','Publish','Rollback')][string]$Action='Status',
     [string]$SourceDirectory='',
     [string]$ExpectedSha='',
-    [string]$ExpectedProductionSha='c2428c8b301c61112b9bb93f98204fd9c4ffaa65',
+    [string]$ExpectedProductionSha='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2',
     [string]$Repository='C:\KSU\PR46-Delivery',
     [string]$Origin='https://instrakt-ksu-control-kiyanish.msk1.amvera.tech',
     [string]$BackupEnv='',
@@ -517,13 +517,20 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
         if ($Upgrade -or $CheckInstalled) { Fail-Release 'FINANCIAL_BINDINGS_PREPARE_FIRST' }
         $listing=Join-Path $Root ('accounts-'+[Guid]::NewGuid().ToString('N'))
         Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation','statement-accounts','-Role','admin','-EnvFile',$s.adminEnv,'-OutputDirectory',$listing,'-Image',$s.imageId)
-        $accounts=(Get-Content -Raw -Encoding UTF8 (Join-Path $listing 'accounts.json')|ConvertFrom-Json).accounts
+        $listingData=Get-Content -Raw -Encoding UTF8 (Join-Path $listing 'accounts.json')|ConvertFrom-Json
+        $accounts=$listingData.accounts
+        if ($listingData.bindings.owner -and $listingData.bindings.editor) {
+            $owner=$listingData.bindings.owner;$editor=$listingData.bindings.editor
+        } else {
         $accounts | Select-Object id,name,role | Format-Table | Out-Host
         $owner=Read-Host 'Permanent ID of active personal manager (owner)'
         $editor=Read-Host 'Permanent ID of active authorized inspector'
+        }
         if ($owner -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $editor -cnotmatch '^[A-Za-z0-9_-]{1,128}$' -or $owner -ceq $editor) { Fail-Release 'FINANCIAL_BINDINGS_INVALID' }
         if (-not @($accounts|Where-Object {$_.id -ceq $owner -and $_.role -eq 'manager'}).Count -or -not @($accounts|Where-Object {$_.id -ceq $editor -and $_.role -eq 'inspector'}).Count) { Fail-Release 'FINANCIAL_BINDING_ACCOUNT_MISMATCH' }
-        if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
+        if (-not ($listingData.bindings.owner -and $listingData.bindings.editor)) {
+            if ((Read-Host 'Confirm these two permanent account IDs: type YES') -cne 'YES') { Fail-Release 'FINANCIAL_BINDINGS_NOT_CONFIRMED' }
+        }
         [IO.File]::WriteAllText($bindings,(@{owner=$owner;editor=$editor}|ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
     }
     if ((Get-Item -Force -LiteralPath $bindings).Attributes -band [IO.FileAttributes]::ReparsePoint) { Fail-Release 'REPARSE_PATH' }
@@ -543,7 +550,7 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
     Save-ReleaseState $Root $s
 }
 function Use-CodeOnlyRollback($s) {
-    return $s.oldBuild -ceq 'c2428c8b301c61112b9bb93f98204fd9c4ffaa65'
+    return $s.oldBuild -in @('c2428c8b301c61112b9bb93f98204fd9c4ffaa65','dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2')
 }
 function Assert-RollbackPolicy($Root,$s) {
     if (Use-CodeOnlyRollback $s) {

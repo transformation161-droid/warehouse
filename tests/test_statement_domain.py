@@ -3,6 +3,8 @@ import unittest
 from server.statement_domain import metrics, graphs, statement_key
 
 def row(**values):
+    if values.get('reportPeriod') and 'date' not in values:
+        y,q=values['reportPeriod'].split('-Q');values['date']=f'{y}-{(int(q)-1)*3+1:02d}-03'
     return {'date':'2031-04-03','document':'ДЕМО · Акт-A','siteId':'synthetic-a','siteName':'ДЕМО · Север',
             'decisionType':'Списание','toolType':'ДЕМО · Дрель','reason':'Недостача',
             'quantity':'2','cost':'70','residual':'30','reimbursable':'9','reimbursed':'11',

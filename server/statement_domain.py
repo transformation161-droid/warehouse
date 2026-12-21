@@ -19,6 +19,14 @@ def digest(value):
 def statement_key(site, day, document):
     return digest([site, day, document.strip() if isinstance(document, str) else document])
 
+def calendar_period(value):
+    """Derived only; never mutate the immutable source reportPeriod."""
+    try:
+        day=date.fromisoformat(value) if isinstance(value,str) and len(value)==10 else None
+        return f'{day.year}-Q{(day.month-1)//3+1}' if day and day.isoformat()==value else ''
+    except ValueError:
+        return ''
+
 def is_writeoff(row):
     return str(row.get('decisionType') or '').strip().casefold() == 'списание'
 
@@ -64,12 +72,12 @@ def metrics(rows):
 
 def graphs(rows, year, site_scope=False):
     """Sum first, then subtract within one report year; missing never becomes zero."""
-    selected = [r for r in rows if r.get('reportPeriod', '').startswith(str(year)+'-Q')]
+    selected = [r for r in rows if calendar_period(r.get('date')).startswith(str(year)+'-Q')]
     groups = {}
     for group, field in (('sites', 'siteName'), ('tools', 'toolType'), ('reasons', 'reason')):
         buckets = {}
         for r in selected:
-            buckets.setdefault((str(r.get(field) or 'Не указано'), int(r['reportPeriod'][-1])), []).append(r)
+            buckets.setdefault((str(r.get(field) or 'Не указано'), int(calendar_period(r.get('date'))[-1])), []).append(r)
         categories = sorted({label for label, _ in buckets})
         series = []
         for label in categories:

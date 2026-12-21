@@ -97,9 +97,10 @@ def main():
         try:
             with connect(dsn) as con:
                 if not con.execute("select pg_has_role(current_user,nspowner,'USAGE') and has_schema_privilege('ksu','CREATE') from pg_namespace where nspname='ksu'").fetchone()[0]:raise PermissionError()
+                binding=con.execute("select ksu.statement_bindings()").fetchone()[0] if con.execute("select to_regprocedure('ksu.statement_bindings()')").fetchone()[0] else {}
                 rows=con.execute("select id,name,role from ksu.users where active=1 and role in ('manager','inspector') order by role,id").fetchall()
             if not args.output:raise ValueError()
-            Path(args.output).write_text(json.dumps({'accounts':[dict(zip(('id','name','role'),r)) for r in rows]}))
+            Path(args.output).write_text(json.dumps({'accounts':[dict(zip(('id','name','role'),r)) for r in rows],'bindings':binding}))
             print('{"accounts_saved_privately":true}')
             return
         except Exception as error:raise SystemExit('PG_STATEMENT_ACCOUNTS_REFUSED type='+type(error).__name__) from None
