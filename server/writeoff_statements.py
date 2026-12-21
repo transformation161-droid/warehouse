@@ -122,7 +122,7 @@ def rows_for(db, actor, site='', target=None):
     return result
 
 def header_matches(row, q):
-    day = row.get('date') or ''
+    day = row.get('date') if isinstance(row.get('date'),str) else ''
     if q.reportYear and not str(row.get('reportPeriod') or '').startswith(str(q.reportYear)+'-Q'):
         return False
     if q.reportPeriod and row.get('reportPeriod') != q.reportPeriod:
@@ -161,7 +161,7 @@ def statement(rows, q=None):
     periods = sorted({r.get('reportPeriod') or '' for r in rows})
     hits = [r for r in rows if q is None or position_matches(r, q)]
     return dict(id=first['statementId'], siteId=first['siteId'], siteName=first['siteName'],
-                date=first.get('date'), document=first.get('document'), reportPeriods=periods,
+                date=first.get('date') if calendar_period(first.get('date')) else None, document=first.get('document'), reportPeriods=periods,
                 revision=revision(rows), rowCount=len(rows), matchingRows=len(hits),
                 metrics=metrics(rows), reviewRows=sum(bool(r['review']) for r in rows),
                 periodMismatch=False)
@@ -194,7 +194,7 @@ def register(db, actor, q):
                 graphScope='Только совпавшие позиции' if position_filter else 'Все позиции выбранных ведомостей',
                 registerScope='Полные итоги подходящих ведомостей',
                 graphMetrics=metrics(matched),
-                reviewRows=sum(bool(r['review']) for r in matched))
+                reviewRows=sum(bool(r['review']) for r in matched),invalidDateRows=sum(bool(r.get('invalidDate')) for r in rows))
 
 def targeted_rows(db,actor,ident,q):
     if not re.fullmatch('[a-f0-9]{64}',ident):
@@ -374,7 +374,7 @@ def export(db, actor, q, ident, extension):
         if not rows:
             raise HTTPException(404, 'Ведомость не найдена или недоступна')
         title = 'Ведомость списаний'
-        headers = list(FIELDS.values())+['Отчётный квартал','Источник','Автор','Время записи']
+        headers = list(FIELDS.values())+['Квартал инвентаризации','Источник','Автор','Время записи']
         table = [[r.get(f) for f in FIELDS]+[r.get('reportPeriod'),r['origin'],r.get('authorId'),r.get('recordedAt')] for r in rows]
     else:
         # Export all matching statements, not only the current page or 100 rows.
@@ -384,7 +384,7 @@ def export(db, actor, q, ident, extension):
         items = [statement(rs, q) for rs in groups.values()
                  if any(header_matches(r,q) for r in rs) and any(position_matches(r,q) for r in rs)]
         items.sort(key=lambda r:r['date'] or '', reverse=True)
-        headers = ['Дата инвентаризации','Объект','Акт','Отчётный квартал',*LABELS.values(),'Совпавших позиций']
+        headers = ['Дата инвентаризации','Объект','Акт','Квартал инвентаризации',*LABELS.values(),'Совпавших позиций']
         table = [[r['date'],r['siteName'],r['document'],', '.join(r['reportPeriods']),
                   *[r['metrics'][f]['value'] for f in FINANCE],r['matchingRows']] for r in items]
         title = 'Реестр списаний по инвентаризациям'

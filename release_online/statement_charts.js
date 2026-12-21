@@ -4,7 +4,7 @@
  const quarterColors=['#4472c4','#ed7d31','#a5a5a5','#ffc000'],causeColors=new Map(),palette=['#1565a7','#c64f16','#087c67','#962880','#777014','#cb3152','#5152b2','#107f9c','#844622','#588535','#8748b5','#ae6200'];
  const names={residual:'Остаточная стоимость, ₽',quantity:'Количество списанных единиц, шт.',cost:'Полная стоимость, ₽',delta:'Изменение остаточной стоимости, ₽'};
  const periods=['I квартал','II квартал','III квартал','IV квартал'],deltas=['II − I','III − II','IV − III','IV − I'];
- const fmt=(v,key,short=false)=>v==null?'—':(key==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:key==='quantity'?6:2,...(short?{notation:'compact',compactDisplay:'short'}:{})}).format(v);
+ const fmt=(v,key,short=false)=>v==null?'—':(key==='delta'&&Number(v)>0?'+':'')+new Intl.NumberFormat('ru-RU',{maximumFractionDigits:short&&Math.abs(Number(v))>=1000?2:key==='quantity'?6:4,...(short?{notation:'compact',compactDisplay:'short'}:{})}).format(v);
  const color=label=>{if(!causeColors.has(label))causeColors.set(label,causeColors.size<palette.length?palette[causeColors.size]:'hsl('+causeColors.size*137.508%360+' 65% 35%)');return causeColors.get(label)};
  const markerId=label=>{color(label);return Array.from(causeColors.keys()).indexOf(label)%4};
  const wrap=s=>{const chunks=[];let line='';for(const word of String(s).match(/.{1,13}/gu)||['']){if(line.length+word.length>14){chunks.push(line);line=''}line+=word;}if(line)chunks.push(line);return chunks};

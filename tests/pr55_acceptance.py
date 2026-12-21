@@ -49,7 +49,7 @@ def run(output):
                         records.append((ident,signature,signature,'Ввод_списаний',n+2,sid,'manager',canonical(data)))
                         entries.append((ident,doc,version,sid,None))
             for table,rows in [('imports',imports),('decision_documents',docs),('decision_versions',versions),('decision_records',records),('decision_entries',entries)]:
-                with raw.copy('COPY ksu.'+table+' FROM STDIN') as cp:
+                with raw.cursor().copy('COPY ksu.'+table+' FROM STDIN') as cp:
                     for row in rows:cp.write_row(row)
             # Real immutable successors in the target act; older rows remain stored.
             first=records[0];oldid=first[0];value=json.loads(first[-1]);doc=entries[0][1]
