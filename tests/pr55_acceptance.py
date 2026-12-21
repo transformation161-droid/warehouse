@@ -170,7 +170,9 @@ def run(output):
                 page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                 page.screenshot(path=str(out/'graphs-mobile.png'),full_page=True)
                 page.set_viewport_size({'width':1366,'height':768});page.locator('[data-ws-tab=register]').click()
-                page.locator('[data-ws-filter=reason]').select_option('Недостача')
+                page.locator('#ws-filters summary').click()
+                with page.expect_response(lambda r:'/api/writeoff-statements?' in r.url and 'reason=' in r.url):
+                    page.locator('[data-ws-filter=reason]').select_option('Недостача')
                 page.locator('[data-ws-filter=act]').fill(target[2]);page.locator('#ws-filters').evaluate('(e)=>e.requestSubmit()')
                 expect(page.locator('button[data-ws-open="'+key+'"]')).to_be_visible(timeout=20000)
                 open_requests=[]
