@@ -139,6 +139,7 @@ try {
     Passed 'publish_refuses_changed_backup_or_restore_proof'
     $script:failCurrent=$true
     Refused { Publish-Release $work $s } 'PG_BACKUP_NOT_CURRENT'
+    Assert ($script:dumpCalls -eq 2 -and $script:restoreCalls -eq 3) 'Stale-backup refresh must run once with independent restore'
     $script:failCurrent=$false
     Passed 'publish_refuses_changed_database_checkpoint_injection'
     Publish-Release $work $s
@@ -146,7 +147,7 @@ try {
     # Acknowledging a previously successful push must not repeat/refresh DB stages.
     $date=$s.backupStartedAt;$s.backupStartedAt=[DateTimeOffset]::UtcNow.AddMinutes(-61).ToString('o')
     Publish-Release $work $s
-    Assert ($script:dumpCalls -eq 1) 'Acknowledgement repeated the dump'
+    Assert ($script:dumpCalls -eq 2) 'Acknowledgement repeated the dump'
     $s.backupStartedAt=$date
     Passed 'lost_push_reply_acknowledged_without_new_backup_or_deploy'
     # Actual revert/push to a LOCAL bare Git repository. Database call remains a fixture.

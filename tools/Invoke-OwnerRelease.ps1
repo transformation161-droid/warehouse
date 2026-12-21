@@ -506,7 +506,14 @@ function Publish-Release($Root,$s) {
     $h=Get-ReleaseHealth $s.origin
     if ($h.build -cne $s.oldBuild -or $h.offline -ne $s.offline) { Fail-Release 'PRODUCTION_CHANGED' }
     # Recheck freshness/checksums at the last possible point, after network checks.
-    Assert-ReleaseBackupCurrent $Root $s
+    try { Assert-ReleaseBackupCurrent $Root $s } catch {
+        if ($_.Exception.Message -notmatch '\bPG_BACKUP_NOT_CURRENT\b') { throw }
+        Write-Host 'Business data changed: refreshing backup and independent restore once.'
+        Backup-Release $Root $s -Refresh
+        $health=Get-ReleaseHealth $s.origin
+        if ($health.build -cne $s.oldBuild -or $health.offline -ne $s.offline) { Fail-Release 'PRODUCTION_CHANGED' }
+        Assert-ReleaseBackupCurrent $Root $s
+    }
     Invoke-ReleaseGit $delivery @('push','origin',($s.commit+':refs/heads/master')) | Out-Null
     $s.published=$s.commit;Save-ReleaseState $Root $s
 }
