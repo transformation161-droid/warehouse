@@ -507,7 +507,7 @@ function Publish-Release($Root,$s) {
     if ($h.build -cne $s.oldBuild -or $h.offline -ne $s.offline) { Fail-Release 'PRODUCTION_CHANGED' }
     # Recheck freshness/checksums at the last possible point, after network checks.
     try { Assert-ReleaseBackupCurrent $Root $s } catch {
-        if ($_.Exception.Message -notmatch '\bPG_BACKUP_NOT_CURRENT\b') { throw }
+        if ($_.Exception.Message -notmatch 'PG_BACKUP_NOT_CURRENT') { throw }
         Write-Host 'Business data changed: refreshing backup and independent restore once.'
         Backup-Release $Root $s -Refresh
         $health=Get-ReleaseHealth $s.origin
