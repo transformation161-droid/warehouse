@@ -545,7 +545,7 @@ function Invoke-ReleaseFinancialPolicy($Root,$s,[switch]$Upgrade,[switch]$CheckI
     if ($Upgrade) { Assert-ReleaseBackupCurrent $Root $s }
     Invoke-ReleaseOwnerTool 'Invoke-ManagedPostgres.ps1' @('-Operation',$op,'-Role','admin','-EnvFile',$s.adminEnv,'-Source',$bindings,'-OutputDirectory',$output,'-Image',$s.imageId)
     $report=Get-Content -Raw -Encoding UTF8 (Join-Path $output 'statement-policy.json')|ConvertFrom-Json
-    if (-not $report.ready -or -not $report.bindings_valid -or (($Upgrade -or $CheckInstalled) -and -not $report.installed)) { Fail-Release 'FINANCIAL_POLICY_NOT_READY' }
+    if (-not $report.ready -or -not $report.bindings_valid -or (($Upgrade -or $CheckInstalled -or $s.oldBuild -ceq 'dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2') -and -not $report.installed)) { Fail-Release 'FINANCIAL_POLICY_NOT_READY' }
     if (-not $s.PSObject.Properties['financialBindingsHash']) {$s|Add-Member -NotePropertyName financialBindingsHash -NotePropertyValue $hash}
     Save-ReleaseState $Root $s
 }

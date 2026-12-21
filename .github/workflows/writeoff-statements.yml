@@ -32,6 +32,18 @@ jobs:
       - name: Preserve accepted drafts, visit linking, deployment and PostgreSQL policies
         run: git diff --exit-code c2428c8b301c61112b9bb93f98204fd9c4ffaa65 HEAD -- tools/Test-ManagedPostgresBackup.ps1 deploy/release_candidate/bundle.py release_online/finding_drafts.js release_online/visit_link.js server/visit_link.py server/postgres offline
 
+      - name: Financial SQL and trusted access remain identical to accepted PR54
+        run: |
+          python - <<'PY'
+          import ast,subprocess
+          from pathlib import Path
+          base='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2'
+          def policy(text):
+              return next(ast.literal_eval(n.value) for n in ast.parse(text).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='POLICY' for t in n.targets))
+          assert policy(Path('server/statement_policy.py').read_text())==policy(subprocess.check_output(['git','show',base+':server/statement_policy.py'],text=True))
+          subprocess.run(['git','diff','--exit-code',base,'HEAD','--','server/statement_access.py','server/postgres','server/statement_lifecycle.py'],check=True)
+          PY
+
   postgres-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -102,7 +114,8 @@ jobs:
         run: |
           python - <<'PY'
           import json,urllib.request
-          with urllib.request.urlopen('https://instrakt-ksu-control-kiyanish.msk1.amvera.tech/api/health',timeout=30) as r:d=json.load(r)
+          request=urllib.request.Request('https://instrakt-ksu-control-kiyanish.msk1.amvera.tech/api/health',headers={'Accept':'application/json','User-Agent':'INSTRAKT-Release-Readiness/1'})
+          with urllib.request.urlopen(request,timeout=30) as r:d=json.load(r)
           print(json.dumps({k:d.get(k) for k in ('status','build','backend','offline')}))
           assert d.get('build')=='dbfd96bd565c0f1311dcfe2ff446503cb03a1cf2' and d.get('backend')=='postgresql' and d.get('status')=='ok'
           PY
